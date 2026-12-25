@@ -300,4 +300,4 @@ For a Sentinel layer:
 
 ## Deployment Notes
 
-The app is a Vite SPA with serverless-style Sentinel endpoints. Deployment environments must provide Copernicus credentials if Sentinel rendering should work.
+The app is a Vite SPA with serverless-style Sentinel endpoints. Sentinel rendering needs Copernicus credentials on the host, but the API routes have no login or rate limit. Only set credentials on a private deployment behind your own access control, and leave them unset on a public one.

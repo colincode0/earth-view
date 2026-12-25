@@ -26,13 +26,19 @@
       }
     ],
     "win": {
-      "target": "nsis",
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "artifactName": "Earth-View-Setup.${ext}"
     },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "allowToChangeInstallationDirectory": false
+    },
+    "portable": {
+      "artifactName": "Earth-View-Portable.${ext}"
     }
   },
   "devDependencies": {
