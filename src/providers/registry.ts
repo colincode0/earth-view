@@ -218,6 +218,14 @@ export const modalImageryProviders = [
   ),
 ];
 
+const keylessModalImageryProviders = modalImageryProviders.filter(
+  (provider) => !provider.requiresAuth,
+);
+
+export function getModalImageryProviders(hasSentinelKeys: boolean) {
+  return hasSentinelKeys ? modalImageryProviders : keylessModalImageryProviders;
+}
+
 const imageryProviderById = new Map(imageryProviders.map((provider) => [provider.id, provider]));
 
 export function getImageryProvider(id: string) {

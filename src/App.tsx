@@ -97,7 +97,7 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [refreshDate]);
 
-  // Decides whether close-ups open on Sentinel-2 or the no-account HLS layer.
+  // Without Copernicus keys, Sentinel layers are hidden and close-ups open on HLS.
   useEffect(() => {
     fetch("/api/sentinel-status")
       .then((response) => (response.ok ? response.json() : null))

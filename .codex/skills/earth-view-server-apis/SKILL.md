@@ -1,6 +1,6 @@
 ---
 name: earth-view-server-apis
-description: Work on Earth View server/API logic. Use when editing or debugging Vite local middleware, Vercel-style API handlers, Copernicus Sentinel auth/image/catalog requests, Sentinel scene search behavior, Ask View OpenAI/Anthropic calls, streaming SSE responses, environment variables, or server-side credential handling.
+description: Work on Earth View server/API logic. Use when editing or debugging Vite local middleware, Vercel-style API handlers, Copernicus Sentinel auth/image/catalog requests, Sentinel scene search behavior, environment variables, or server-side credential handling.
 ---
 
 # Earth View Server APIs
@@ -13,9 +13,8 @@ Read these files first:
 
 1. `vite.config.ts` for local dev middleware mounted under `/api/*`.
 2. `src/server/sentinel.ts` for shared Sentinel auth, Process API rendering, Catalog searches, validation, and token caching.
-3. `src/server/askView.ts` for shared Ask View prompt construction, provider calls, streaming, and briefing extraction.
-4. `api/*.ts` for Vercel-style wrappers around the shared server functions.
-5. `src/providers/SentinelProvider.ts` and `src/components/Modal/AskViewModal.tsx` for browser callers.
+3. `api/*.ts` for Vercel-style wrappers around the shared server functions.
+4. `src/providers/SentinelProvider.ts` for the browser caller.
 
 ## Endpoint Map
 
@@ -23,9 +22,7 @@ Local Vite middleware and deployment handlers expose the same routes:
 
 - `POST /api/sentinel-image`: render a Sentinel PNG through Copernicus Process API.
 - `POST /api/sentinel-scenes`: search Sentinel Catalog scenes.
-- `GET /api/sentinel-status`: whether Copernicus credentials are configured.
-- `POST /api/ask-view`: non-streaming AI view analysis.
-- `POST /api/ask-view-stream`: SSE streaming AI view analysis.
+- `GET /api/sentinel-status`: whether Copernicus credentials are configured. The client hides Sentinel layers without them.
 
 Keep shared logic in `src/server/*`; keep `api/*` wrappers thin.
 
@@ -51,19 +48,6 @@ Important constraints:
 - Sentinel-1 uses IW, DV polarization, high resolution, orthorectification, `GAMMA0_TERRAIN`, and Lee speckle filtering.
 - Sentinel-2 uses `leastCC` mosaicking and `maxCloudCoverage: 60`.
 
-## Ask View Flow
-
-`src/server/askView.ts` supports OpenAI and Anthropic:
-
-- OpenAI uses the Responses API model constant in `OPENAI_MODEL`.
-- Anthropic uses the Messages API model constant in `ANTHROPIC_MODEL`.
-- Initial requests must include an image data URL.
-- Follow-up requests can use chat history plus hidden `VIEW_BRIEFING`.
-- Streaming responses hide the briefing section from visible chat deltas.
-- Web-search tools are configured when providers support them.
-
-The visible UI is currently disabled in `ImageryModal.tsx` with `ASK_VIEW_VISIBLE = false`. Server endpoints may still be called directly when keys are configured.
-
 ## Environment Variables
 
 Expected local/deployment variables:
@@ -71,8 +55,6 @@ Expected local/deployment variables:
 ```bash
 COPERNICUS_CLIENT_ID=
 COPERNICUS_CLIENT_SECRET=
-OPENAI_API_KEY=
-ANTHROPIC_API_KEY=
 ```
 
 Older Sentinel names are still supported:
@@ -93,8 +75,6 @@ For a Sentinel scene-list, scene-footprint, or time-lapse bug, inspect `/api/sen
 For local-only endpoint behavior, inspect `vite.config.ts` middleware before touching `api/*`.
 
 For deployment-only behavior, inspect `api/*` wrappers and ensure they pass the same env variables into shared server functions.
-
-For Ask View issues, inspect `AskViewModal.tsx` for browser payload shape and `askView.ts` for validation, prompt construction, provider body, stream parsing, and error handling.
 
 ## Validation
 

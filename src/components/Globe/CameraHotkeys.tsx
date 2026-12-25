@@ -60,12 +60,16 @@ export function CameraHotkeys() {
   const clearOverlayLayers = useAppStore((state) => state.clearOverlayLayers);
   const activityOverlays = useAppStore((state) => state.activityOverlays);
   const toggleActivityOverlay = useAppStore((state) => state.toggleActivityOverlay);
+  const hasSentinelKeys = useAppStore((state) => state.sentinelConfigured);
   const visibleProviders = useMemo(
     () =>
       imageryProviders.filter(
-        (provider) => !provider.overlayOnly && (provider.layerId || atMaxZoom),
+        (provider) =>
+          !provider.overlayOnly &&
+          (provider.layerId || atMaxZoom) &&
+          (hasSentinelKeys || !provider.requiresAuth),
       ),
-    [atMaxZoom],
+    [atMaxZoom, hasSentinelKeys],
   );
   const overlayCandidates = useMemo(
     () =>

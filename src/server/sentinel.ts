@@ -62,8 +62,8 @@ export class SentinelError extends Error {
 }
 
 function getCredentials(env: SentinelEnv) {
-  const clientId = env.COPERNICUS_CLIENT_ID ?? env.SENTINELHUB_CLIENT_ID;
-  const clientSecret = env.COPERNICUS_CLIENT_SECRET ?? env.SENTINELHUB_CLIENT_SECRET;
+  const clientId = env.COPERNICUS_CLIENT_ID || env.SENTINELHUB_CLIENT_ID;
+  const clientSecret = env.COPERNICUS_CLIENT_SECRET || env.SENTINELHUB_CLIENT_SECRET;
 
   if (!clientId || !clientSecret) {
     throw new SentinelError(
@@ -77,8 +77,8 @@ function getCredentials(env: SentinelEnv) {
 
 export function hasSentinelCredentials(env: SentinelEnv) {
   return Boolean(
-    (env.COPERNICUS_CLIENT_ID ?? env.SENTINELHUB_CLIENT_ID) &&
-      (env.COPERNICUS_CLIENT_SECRET ?? env.SENTINELHUB_CLIENT_SECRET),
+    (env.COPERNICUS_CLIENT_ID || env.SENTINELHUB_CLIENT_ID) &&
+      (env.COPERNICUS_CLIENT_SECRET || env.SENTINELHUB_CLIENT_SECRET),
   );
 }
 

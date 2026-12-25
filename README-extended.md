@@ -16,10 +16,8 @@ The usual flow is: explore on the globe, zoom into the detailed globe pass, then
 - Optional activity overlays for recent USGS earthquakes and open NASA EONET volcano and severe-storm events.
 - Max-zoom detailed globe pass with a regional 2D raster, aligned GIBS overlay images, boundary overlay, cursor-anchored in-pass zoom, and globe-backdrop visual sync.
 - Regional modal view with drag pan, cursor zoom, date controls, layer switching, imagery info, Sentinel scene metadata, and a Google Maps link for the selected coordinate.
-- Modal Ask AI chat that sends the current image and structured view context to OpenAI or Anthropic, preserves follow-up context with a hidden briefing, and surfaces web citations when providers return them.
 - GIBS 7-day and 30-day regional time lapses.
 - Sentinel-2 and Sentinel-1 regional imagery, scene searches, 7-mosaic and 30-mosaic time lapses, five-year sampled comparisons, and GIF export for Sentinel sequences.
-- Provider-agnostic server/API support for streaming OpenAI and Anthropic view-analysis responses.
 
 ## Main Views
 
@@ -61,7 +59,6 @@ Users can:
 - Switch between Sentinel, MODIS, VIIRS, and night-lights base imagery.
 - Open the imagery info dialog for layer purpose, resolution, caveats, and best-use notes.
 - Open Google Maps to the precise selected latitude and longitude.
-- Ask AI about the current modal image with provider selection, image/context-aware follow-up chat, and source links when web search produces citations.
 - Build GIBS daily time lapses and Sentinel mosaic time lapses.
 - Export Sentinel time-lapse sequences as animated GIFs.
 
@@ -131,7 +128,7 @@ Regional Sentinel layers use Copernicus Data Space / Sentinel Hub APIs through s
 - Sentinel-2 SWIR
 - Sentinel-1 Radar
 
-Sentinel requests require credentials. Without credentials, the modal opens on HLS instead of Sentinel-2 (the app checks `/api/sentinel-status` at startup) and all NASA GIBS views still work, but Sentinel image rendering and scene searches return a configuration error.
+Sentinel requests require credentials. The app checks `/api/sentinel-status` at startup. Without Copernicus credentials, the modal opens on HLS instead of Sentinel-2 and the Sentinel layers are left out of both layer lists.
 
 Sentinel variants live in `src/lib/sentinelVariants.ts`. Each variant defines its collection, nominal resolution, request window, metadata, and evalscript. The server layer handles access tokens, Process API image requests, Catalog API scene searches, Sentinel-2 cloud filtering, and scene de-duplication by minute.
 
@@ -145,33 +142,6 @@ The browser fetches supporting context directly:
 - NASA EONET open severe-storm events, rendered as tracks when point history is available.
 
 If a feed fails, the corresponding overlay simply renders no markers. Earthquake markers retain magnitude, depth, place, event time, update time, status, alert, and USGS links where available. EONET markers retain titles, geometry dates, source links, open/closed status, and storm intensity or track metadata where available.
-
-### AI View Analysis
-
-The modal includes an Ask AI action for the current view. It opens a chat workspace with the currently loaded modal image preview, view metadata, a provider selector, the transcript, and a message input. OpenAI is the default provider, and Anthropic is available when its API key is configured.
-
-The first chat turn sends:
-
-- the currently displayed image
-- selected coordinates and date
-- capture-time label
-- active satellite/provider/layer metadata
-- current bbox, zoom degrees, and rendered image dimensions
-- provider summary, best-use notes, and caveats
-- contributing Sentinel scene acquisition times and cloud-cover values when available
-
-The image payload is built from the actual loaded regional modal image. Images under 18 MB are sent directly as data URLs; larger or inaccessible images fall back to a controlled canvas capture capped at a 2400-pixel maximum edge.
-
-Follow-up requests keep chat history, the same structured view context, and a compact hidden `VIEW_BRIEFING` returned by the server, so the image does not need to be resent each turn. The Ask modal detects when the underlying modal view changes while a chat is open and offers to start a fresh chat for the current view.
-
-Responses stream through `/api/ask-view-stream`. The prompt asks the model to treat the image as primary evidence, use coordinates/bbox/date/provider metadata for context, search online for the initial view analysis when tools are available, cite sourced online context inline, and separate confident identifications from hypotheses. Source URLs returned by provider web-search events are displayed as links under the assistant message.
-
-Current model constants in `src/server/askView.ts`:
-
-- OpenAI: `gpt-5.2` through the Responses API
-- Anthropic: `claude-opus-5-6` through the Messages API
-
-Both provider requests include web-search tools where supported. `/api/ask-view` remains available as a non-streaming endpoint, but the UI uses the streaming endpoint.
 
 ## Getting Started
 
@@ -192,13 +162,6 @@ For Sentinel support, fill in:
 ```bash
 COPERNICUS_CLIENT_ID=
 COPERNICUS_CLIENT_SECRET=
-```
-
-For Ask AI, fill in one or both provider keys:
-
-```bash
-OPENAI_API_KEY=
-ANTHROPIC_API_KEY=
 ```
 
 Older Sentinel Hub variable names are also supported by the server code:
@@ -230,8 +193,6 @@ npm run lint     # Run ESLint
 ```text
 .
 |-- api/
-|   |-- ask-view.ts            # Vercel-style JSON endpoint for AI view analysis
-|   |-- ask-view-stream.ts     # Vercel-style SSE endpoint for streaming AI view analysis
 |   |-- sentinel-image.ts      # Vercel-style endpoint for Sentinel Process API image renders
 |   |-- sentinel-scenes.ts     # Vercel-style endpoint for Sentinel Catalog scene searches
 |   `-- sentinel-status.ts     # Reports whether Copernicus credentials are configured
@@ -240,7 +201,7 @@ npm run lint     # Run ESLint
 |   |-- main.tsx               # React entry point
 |   |-- components/
 |   |   |-- Globe/             # Three.js globe, overlays, labels, controls, max-zoom imagery
-|   |   |-- Modal/             # Imagery modal, Ask AI chat UI, hooks, time-lapse UI
+|   |   |-- Modal/             # Imagery modal, hooks, time-lapse UI
 |   |   `-- ui/                # Small Radix/Tailwind UI primitives
 |   |-- lib/
 |   |   |-- captureTime.ts     # Estimated and exact capture-time formatting
@@ -256,7 +217,6 @@ npm run lint     # Run ESLint
 |   |   |-- SentinelProvider.ts # Copernicus Sentinel regional provider implementation
 |   |   `-- registry.ts        # Registered imagery providers
 |   |-- server/
-|   |   |-- askView.ts         # AI prompts, provider calls, and streaming relay
 |   |   `-- sentinel.ts        # Sentinel auth, image requests, catalog searches, validation
 |   |-- store/
 |   |   `-- useAppStore.ts     # Zustand app state for globe, modal, layers, dates, requests
@@ -288,15 +248,13 @@ Globe camera controls adapt interaction speed by camera distance. Scroll zoom an
 
 ### Modal State
 
-`src/components/Modal/ImageryModal.tsx` is the main inspection workspace. It owns the dialog layout, sidebar controls, Google Maps link, Ask AI entry point, status badge placement, scene list, and modal-level state wiring.
+`src/components/Modal/ImageryModal.tsx` is the main inspection workspace. It owns the dialog layout, sidebar controls, Google Maps link, status badge placement, scene list, and modal-level state wiring.
 
 `src/components/Modal/hooks/useRegionalImagery.ts` owns pane-shaped regional image loading, object URL lifecycle, cursor zoom, drag pan, pending-view commits, and update reason reporting.
 
 `src/components/Modal/hooks/useTimeLapse.ts` owns GIBS and Sentinel time-lapse orchestration. It keeps square time-lapse request bboxes separate from the live modal bbox so time-lapse playback remains geometrically consistent.
 
 `src/components/Modal/TimeLapseModal.tsx` owns playback, frame stepping, keyboard stepping while paused, date labels, loading progress, and Sentinel GIF export.
-
-`src/components/Modal/AskViewModal.tsx` owns the modal-only AI chat flow. It converts the current loaded image into the first-turn AI image payload, sends provider-agnostic streaming requests, stores the hidden follow-up briefing, renders provider source links, and prompts for a new chat when the modal view changes.
 
 ### Imagery Providers
 
@@ -311,12 +269,10 @@ Regional imagery follows the interface in `src/types/imagery.ts`. `GibsProvider`
 - `POST /api/sentinel-image`
 - `POST /api/sentinel-scenes`
 - `GET /api/sentinel-status`
-- `POST /api/ask-view`
-- `POST /api/ask-view-stream`
 
 The `api/` directory exposes Vercel-style handlers for the same server logic.
 
-NASA GIBS imagery, USGS earthquakes, and NASA EONET feeds are fetched directly by the browser. Sentinel and AI credentials are read only by the server/API layer and are never sent to the browser. Ask AI requests use the same frontend payload shape for OpenAI and Anthropic; provider-specific model calls, web-search tool configuration, streaming parsing, citation extraction, and hidden briefing extraction live in `src/server/askView.ts`.
+NASA GIBS imagery, USGS earthquakes, and NASA EONET feeds are fetched directly by the browser. Sentinel credentials are read only by the server/API layer and are never sent to the browser.
 
 ## Adding A New Imagery Layer
 
@@ -344,6 +300,6 @@ For a Sentinel layer:
 
 ## Deployment Notes
 
-The app is a Vite SPA with serverless-style Sentinel and AI endpoints. Deployment environments must provide Copernicus credentials if Sentinel rendering should work, and OpenAI or Anthropic keys if Ask AI should be available in the modal.
+The app is a Vite SPA with serverless-style Sentinel endpoints. Deployment environments must provide Copernicus credentials if Sentinel rendering should work.
 
 `NOTES.md` contains short working notes and possible follow-up tasks. It is not required for running the app, but it is useful project context.
