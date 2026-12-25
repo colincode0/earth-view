@@ -75,6 +75,13 @@ function getCredentials(env: SentinelEnv) {
   return { clientId, clientSecret };
 }
 
+export function hasSentinelCredentials(env: SentinelEnv) {
+  return Boolean(
+    (env.COPERNICUS_CLIENT_ID ?? env.SENTINELHUB_CLIENT_ID) &&
+      (env.COPERNICUS_CLIENT_SECRET ?? env.SENTINELHUB_CLIENT_SECRET),
+  );
+}
+
 async function getAccessToken(env: SentinelEnv) {
   if (tokenCache && tokenCache.expiresAt > Date.now() + 60_000) {
     return tokenCache.token;

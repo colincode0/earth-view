@@ -38,6 +38,10 @@ export class SentinelProvider implements ImageryProvider {
     this.caveat = variant.caveat;
   }
 
+  resolveDate(date: string) {
+    return date;
+  }
+
   async fetchImage(params: ImageryRequest) {
     const response = await fetch("/api/sentinel-image", {
       method: "POST",

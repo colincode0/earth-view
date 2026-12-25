@@ -1,3 +1,4 @@
+import type { MosaicInfo } from "@/types/imagery";
 import { formatLongDate } from "./dates";
 
 type CaptureTiming = {
@@ -20,6 +21,19 @@ const GIBS_CAPTURE_TIMING: Record<string, CaptureTiming> = {
   "viirs-noaa20": {
     localSolarMinutes: 13 * 60 + 25,
   },
+  "viirs-noaa21": {
+    localSolarMinutes: 13 * 60 + 25,
+  },
+  "viirs-noaa21-cloud-snow": {
+    localSolarMinutes: 13 * 60 + 25,
+  },
+  "viirs-city-lights": {
+    localSolarMinutes: 1 * 60 + 30,
+    note: "gap-filled nightly composite",
+  },
+  "viirs-snow-cover": {
+    localSolarMinutes: 13 * 60 + 25,
+  },
   "viirs-snpp-swir": {
     localSolarMinutes: 13 * 60 + 30,
   },
@@ -38,7 +52,7 @@ const GIBS_CAPTURE_TIMING: Record<string, CaptureTiming> = {
     note: "Terra + Aqua daily product",
   },
   "modis-cloud-top-temp": {
-    localSolarMinutes: 10 * 60 + 30,
+    localSolarMinutes: 13 * 60 + 30,
   },
   "amsr2-precipitable-water": {
     localSolarMinutes: 13 * 60 + 30,
@@ -50,9 +64,6 @@ const GIBS_CAPTURE_TIMING: Record<string, CaptureTiming> = {
   },
   "modis-chlorophyll": {
     localSolarMinutes: 13 * 60 + 30,
-  },
-  "modis-snow-cover": {
-    localSolarMinutes: 10 * 60 + 30,
   },
   "amsr2-sea-ice": {
     localSolarMinutes: 13 * 60 + 30,
@@ -157,4 +168,18 @@ export function formatSentinelCaptureTime(date: string, variantId: string, lon?:
     SENTINEL_CAPTURE_TIMING[variantId] ?? SENTINEL_CAPTURE_TIMING["s2-true-color"],
     lon,
   );
+}
+
+export function formatMosaicCapture(info: MosaicInfo, providerName: string, gapFillName?: string) {
+  if (info.dates.length === 0) {
+    return `No recent ${providerName} pass here · showing ${gapFillName ?? "no imagery"}`;
+  }
+
+  const newest = formatLongDate(info.dates[0]);
+  const oldest = formatLongDate(info.dates[info.dates.length - 1]);
+  const range = info.dates.length === 1 ? newest : `${oldest} to ${newest}`;
+  const passes = `${info.dates.length} ${info.dates.length === 1 ? "day" : "days"} of passes`;
+  const gaps = info.gapFilled && info.coverage < 0.99 ? ` · gaps filled by ${gapFillName}` : "";
+
+  return `${range} · ${passes}${gaps}`;
 }

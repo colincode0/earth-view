@@ -4,7 +4,12 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import { askAboutView, AskViewError, streamAskAboutView } from "./src/server/askView";
-import { fetchSentinelImage, fetchSentinelScenes, SentinelError } from "./src/server/sentinel";
+import {
+  fetchSentinelImage,
+  fetchSentinelScenes,
+  hasSentinelCredentials,
+  SentinelError,
+} from "./src/server/sentinel";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -30,6 +35,12 @@ function sentinelDevApi(env: SentinelDevEnv): Plugin {
 
         return JSON.parse(Buffer.concat(chunks).toString("utf8"));
       }
+
+      server.middlewares.use("/api/sentinel-status", (_req, res) => {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ configured: hasSentinelCredentials(env) }));
+      });
 
       server.middlewares.use("/api/sentinel-image", async (req, res) => {
         if (req.method !== "POST") {

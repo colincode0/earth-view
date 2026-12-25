@@ -24,6 +24,15 @@ export type ImageryRequest = {
   signal?: AbortSignal;
   width: number;
   height: number;
+  onMosaic?: (info: MosaicInfo) => void;
+};
+
+export type MosaicInfo = {
+  // Pass dates visible in the image, newest first.
+  dates: string[];
+  // Share of the view covered by those passes, 0-1.
+  coverage: number;
+  gapFilled: boolean;
 };
 
 export interface ImageryProvider {
@@ -41,5 +50,16 @@ export interface ImageryProvider {
   sentinelVariantId?: string;
   overlayOnly?: boolean;
   fixedDate?: string;
+  // Last complete day for a satellite that has stopped collecting.
+  endDate?: string;
+  // Brightness multiplier for layers GIBS renders very dark.
+  displayGain?: number;
+  // Composed in the browser from several days of narrow passes.
+  isMosaic?: boolean;
+  // Narrowest longitude span worth zooming to in the detailed view.
+  minLonSpan?: number;
+  gapFillName?: string;
+  resolveDate(date: string): string;
   fetchImage(params: ImageryRequest): Promise<string | Blob>;
+  fetchSinglePass?(params: ImageryRequest, minCoverage: number): Promise<Blob | null>;
 }

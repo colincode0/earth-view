@@ -15,7 +15,12 @@ import {
   zoomPercentToDegrees,
 } from "@/lib/geo";
 import { getSentinelVariant } from "@/lib/sentinelVariants";
-import type { BoundingBox, ImageryProvider, SentinelSceneGeometry } from "@/types/imagery";
+import type {
+  BoundingBox,
+  ImageryProvider,
+  MosaicInfo,
+  SentinelSceneGeometry,
+} from "@/types/imagery";
 import {
   bboxFromSpans,
   preloadImage,
@@ -31,6 +36,7 @@ export type SceneAcquisition = {
 type CachedRegionalImage = {
   imageUrl: string;
   scenes: SceneAcquisition[];
+  mosaicInfo: MosaicInfo | null;
   bbox: BoundingBox;
 };
 
@@ -306,6 +312,7 @@ export function useRegionalImagery({
   const updateReasonRef = useRef<"positioning" | "resolution" | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [acquiredScenes, setAcquiredScenes] = useState<SceneAcquisition[]>([]);
+  const [mosaicInfo, setMosaicInfo] = useState<MosaicInfo | null>(null);
   const [imageLoading, setImageLoading] = useState(false);
   const [requestNonce, setRequestNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -345,7 +352,9 @@ export function useRegionalImagery({
       imageryZoomDegrees,
     );
   }, [imagePaneSize, imageryZoomDegrees, selectedPoint]);
-  const regionalImageSize = provider.sentinelVariantId
+  // Renders that take a while: keep the old image up and zoom around the cursor.
+  const isHighResolution = Boolean(provider.sentinelVariantId || provider.isMosaic);
+  const regionalImageSize = isHighResolution
     ? sentinelImageRequestSize(imagePaneSize, bbox, provider.resolution)
     : imageRequestSizeForPane(imagePaneSize, GIBS_REGIONAL_IMAGE_MAX_SIZE);
   const regionalImageWidth = regionalImageSize.width;
@@ -385,6 +394,7 @@ export function useRegionalImagery({
     imageUrlRef.current = image?.imageUrl ?? null;
     setImageUrl(image?.imageUrl ?? null);
     setAcquiredScenes(image?.scenes ?? []);
+    setMosaicInfo(image?.mosaicInfo ?? null);
     setLoadedImageBbox(image?.bbox ?? null);
   }, []);
 
@@ -479,7 +489,7 @@ export function useRegionalImagery({
       provider.id,
     ].join("|");
     const shouldPreserveImageWhileLoading =
-      Boolean(provider.sentinelVariantId) &&
+      isHighResolution &&
       updateReasonRef.current !== null &&
       imageUrlRef.current !== null;
     const cacheKey = [
@@ -564,6 +574,7 @@ export function useRegionalImagery({
     }
 
     async function loadRegionalImage(requestBbox: NonNullable<typeof bbox>, signal: AbortSignal) {
+      let mosaicInfo: MosaicInfo | null = null;
       const [result, scenes] = await Promise.all([
         provider.fetchImage({
           bbox: requestBbox,
@@ -571,6 +582,9 @@ export function useRegionalImagery({
           signal,
           width: regionalImageWidth,
           height: regionalImageHeight,
+          onMosaic: (info) => {
+            mosaicInfo = info;
+          },
         }),
         resolveContributingScenes(requestBbox, signal).catch(() => [] as SceneAcquisition[]),
       ]);
@@ -586,6 +600,7 @@ export function useRegionalImagery({
       return {
         imageUrl: nextImageUrl,
         scenes,
+        mosaicInfo,
         bbox: requestBbox,
       };
     }
@@ -652,7 +667,7 @@ export function useRegionalImagery({
         });
     }
 
-    if (provider.sentinelVariantId && updateReasonRef.current !== null) {
+    if (isHighResolution && updateReasonRef.current !== null) {
       loadTimer = window.setTimeout(loadLatestRegionalImage, SENTINEL_INTERACTION_LOAD_DELAY_MS);
     } else {
       loadLatestRegionalImage();
@@ -673,6 +688,7 @@ export function useRegionalImagery({
     fallbackBbox,
     hasImageryView,
     imageryZoomDegrees,
+    isHighResolution,
     modalOpen,
     provider,
     regionalImageHeight,
@@ -978,7 +994,7 @@ export function useRegionalImagery({
 
     const nextDegrees = zoomPercentToDegrees(nextPercent);
 
-    if (provider.sentinelVariantId) {
+    if (isHighResolution) {
       previewRegionalZoomAtCursor(nextDegrees, event);
       return;
     }
@@ -989,6 +1005,7 @@ export function useRegionalImagery({
   return {
     bbox,
     acquiredScenes,
+    mosaicInfo,
     imagePreviewScaleX,
     imagePreviewScaleY,
     imageUrl,

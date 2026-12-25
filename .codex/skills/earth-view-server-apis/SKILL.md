@@ -23,6 +23,7 @@ Local Vite middleware and deployment handlers expose the same routes:
 
 - `POST /api/sentinel-image`: render a Sentinel PNG through Copernicus Process API.
 - `POST /api/sentinel-scenes`: search Sentinel Catalog scenes.
+- `GET /api/sentinel-status`: whether Copernicus credentials are configured.
 - `POST /api/ask-view`: non-streaming AI view analysis.
 - `POST /api/ask-view-stream`: SSE streaming AI view analysis.
 

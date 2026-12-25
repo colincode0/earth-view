@@ -15,11 +15,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { formatLongDate } from "@/lib/dates";
 import { formatCoordinates } from "@/lib/geo";
 import {
   formatExactCaptureTime,
   formatGibsCaptureTime,
   formatSentinelCaptureTime,
+  formatMosaicCapture,
   formatSceneAcquisition,
 } from "@/lib/captureTime";
 import {
@@ -202,6 +204,7 @@ export function ImageryModal() {
   const provider = getImageryProvider(layerId);
   const selectedLon = selectedPoint?.lon;
   const isRegionalSentinel = Boolean(provider.sentinelVariantId);
+  const isHighResolution = isRegionalSentinel || Boolean(provider.isMosaic);
   const regionalLoadingMessage = provider.loadingMessage ?? "Loading imagery";
   const regionalUpdatingMessage = provider.loadingMessage
     ? `Updating. ${provider.loadingMessage}`
@@ -299,9 +302,9 @@ export function ImageryModal() {
     const previousUrl = previousImageUrlRef.current;
     previousImageUrlRef.current = nextUrl;
 
-    // Only crossfade Sentinel image-to-image swaps -- not the initial load, a
-    // clear, or non-Sentinel providers.
-    if (!isRegionalSentinel || !previousUrl || !nextUrl) {
+    // Only crossfade high-resolution image-to-image swaps -- not the initial
+    // load, a clear, or daily GIBS layers.
+    if (!isHighResolution || !previousUrl || !nextUrl) {
       setImageFadeOutLayer(null);
       return;
     }
@@ -317,7 +320,7 @@ export function ImageryModal() {
     }, SENTINEL_CROSSFADE_HOLD_MS);
 
     return () => window.clearTimeout(timer);
-  }, [isRegionalSentinel, regionalImagery.imageUrl]);
+  }, [isHighResolution, regionalImagery.imageUrl]);
 
   useEffect(() => {
     liveImageTransformRef.current = liveImageTransform;
@@ -329,11 +332,21 @@ export function ImageryModal() {
   const googleMapsUrl = selectedPoint
     ? `https://www.google.com/maps/search/?api=1&query=${selectedPoint.lat},${selectedPoint.lon}`
     : "";
-  const regionalCaptureLabel = formatGibsCaptureTime(
-    date,
-    provider.id,
-    selectedLon,
-  );
+  const regionalCaptureLabel = provider.isMosaic
+    ? regionalImagery.mosaicInfo
+      ? formatMosaicCapture(
+          regionalImagery.mosaicInfo,
+          provider.name,
+          provider.gapFillName,
+        )
+      : regionalImagery.imageLoading
+        ? (provider.loadingMessage ?? "Loading imagery")
+        : `No imagery up to ${formatLongDate(date)}`
+    : formatGibsCaptureTime(
+        provider.resolveDate(date),
+        provider.id,
+        selectedLon,
+      );
   const acquiredScenes = regionalImagery.acquiredScenes;
   const hoveredScene = hoveredSceneDateTime
     ? (acquiredScenes.find(
@@ -488,7 +501,7 @@ export function ImageryModal() {
                 data-testid="gibs-image"
                 draggable={false}
                 className={`pointer-events-none absolute inset-0 h-full w-full select-none object-fill${
-                  isRegionalSentinel ? " animate-in fade-in-0 duration-200" : ""
+                  isHighResolution ? " animate-in fade-in-0 duration-200" : ""
                 }`}
                 style={{
                   transform: liveImageTransform,
@@ -539,7 +552,7 @@ export function ImageryModal() {
               !regionalImagery.error && (
                 <div className="pointer-events-none absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 rounded-md border border-white/10 bg-black/65 px-2.5 py-1.5 text-xs text-white/85 shadow-xl backdrop-blur">
                   <LoaderCircle className="h-3.5 w-3.5 animate-spin text-primary" />
-                  {isRegionalSentinel
+                  {isHighResolution
                     ? regionalImagery.updateReason === "positioning"
                       ? "Updating positioning"
                       : "Updating resolution"
@@ -650,7 +663,11 @@ export function ImageryModal() {
                   ) : (
                     <Film className="h-4 w-4" />
                   )}
-                  {isRegionalSentinel ? "7 mosaics" : "7 days"}
+                  {isRegionalSentinel
+                    ? "7 mosaics"
+                    : provider.isMosaic
+                      ? "7 passes"
+                      : "7 days"}
                 </Button>
                 <Button
                   type="button"
@@ -669,7 +686,11 @@ export function ImageryModal() {
                   ) : (
                     <Film className="h-4 w-4" />
                   )}
-                  {isRegionalSentinel ? "30 mosaics" : "30 days"}
+                  {isRegionalSentinel
+                    ? "30 mosaics"
+                    : provider.isMosaic
+                      ? "30 passes"
+                      : "30 days"}
                 </Button>
               </div>
 
@@ -725,9 +746,15 @@ export function ImageryModal() {
                   ? "Last 5 years"
                   : `${timeLapse.timeLapseMode} mosaics`
               }`
-            : `${provider.name} · ${timeLapse.timeLapseMode} days`
+            : `${provider.name} · ${timeLapse.timeLapseMode} ${provider.isMosaic ? "passes" : "days"}`
         }
-        frameCountLabel={isRegionalSentinel ? "mosaic frames" : undefined}
+        frameCountLabel={
+          isRegionalSentinel
+            ? "mosaic frames"
+            : provider.isMosaic
+              ? "passes"
+              : undefined
+        }
         frameIntervalMs={TIME_LAPSE_SPEEDS[timeLapse.timeLapseMode]}
         allowSequenceDownload={isRegionalSentinel}
       />

@@ -70,6 +70,12 @@ function squareTimeLapseBbox(bbox: BoundingBox): BoundingBox {
   };
 }
 
+const PASS_SEARCH_DAYS_PER_FRAME = 12;
+const PASS_SEARCH_CONCURRENCY = 6;
+const PASS_FRAME_SIZE = 1024;
+// Skip passes that only clip the corner of the view.
+const PASS_MIN_COVERAGE = 0.6;
+
 export function useTimeLapse({
   bbox,
   date,
@@ -166,13 +172,93 @@ export function useTimeLapse({
     [],
   );
 
+  // High-resolution passes are days apart, so walk back until enough are found.
+  async function loadPassTimeLapse(passCount: 7 | 30) {
+    if (!requestBbox || !provider.fetchSinglePass) {
+      return;
+    }
+
+    const fetchSinglePass = provider.fetchSinglePass.bind(provider);
+    const controller = beginTimeLapseRequest();
+    const searchDates = getRecentIsoDates(date, passCount * PASS_SEARCH_DAYS_PER_FRAME).reverse();
+    const passes: TimeLapseFrame[] = [];
+    let failures = 0;
+
+    setTimeLapseMode(passCount);
+    setTimeLapseOpen(true);
+    setTimeLapseFrames([]);
+    setTimeLapseError(null);
+    setTimeLapseLoadingProgress({ loaded: 0, total: passCount });
+    setTimeLapseLoading(true);
+
+    for (
+      let index = 0;
+      index < searchDates.length && passes.length < passCount;
+      index += PASS_SEARCH_CONCURRENCY
+    ) {
+      const results = await Promise.allSettled(
+        searchDates.slice(index, index + PASS_SEARCH_CONCURRENCY).map(async (passDate) => {
+          const blob = await fetchSinglePass(
+            {
+              bbox: requestBbox,
+              date: passDate,
+              signal: controller.signal,
+              width: PASS_FRAME_SIZE,
+              height: PASS_FRAME_SIZE,
+            },
+            PASS_MIN_COVERAGE,
+          );
+
+          return blob ? { date: passDate, blob } : null;
+        }),
+      );
+
+      if (!isCurrentTimeLapseRequest(controller)) {
+        return;
+      }
+
+      for (const result of results) {
+        if (result.status === "rejected") {
+          failures += 1;
+        } else if (result.value && passes.length < passCount) {
+          passes.push({
+            date: result.value.date,
+            imageUrl: createObjectUrl(result.value.blob),
+          });
+        }
+      }
+
+      setTimeLapseFrames([...passes].reverse());
+      setTimeLapseLoadingProgress({ loaded: passes.length, total: passCount });
+    }
+
+    setTimeLapseLoading(false);
+    setTimeLapseLoadingProgress(null);
+    finishTimeLapseRequest(controller);
+
+    if (passes.length === 0) {
+      setTimeLapseError(
+        failures > 0
+          ? "NASA GIBS imagery is unavailable right now."
+          : `No ${provider.name} passes were found for this view.`,
+      );
+    } else if (passes.length < passCount) {
+      setTimeLapseError(`Only ${passes.length} passes covering this view were found.`);
+    }
+  }
+
   async function loadTimeLapse(dayCount: 7 | 30) {
+    if (provider.isMosaic) {
+      await loadPassTimeLapse(dayCount);
+      return;
+    }
+
     if (!requestBbox) {
       return;
     }
 
     const controller = beginTimeLapseRequest();
-    const frameDates = getRecentIsoDates(date, dayCount);
+    const frameDates = getRecentIsoDates(provider.resolveDate(date), dayCount);
     setTimeLapseMode(dayCount);
     setTimeLapseOpen(true);
     setTimeLapseFrames([]);

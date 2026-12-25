@@ -17,11 +17,13 @@ You can run the app immediately with no credentials. The no-key mode includes:
 - GIBS analytic overlays
 - borders, graticule, city labels, and activity overlays
 - detailed max-zoom regional GIBS imagery
+- 30 m close-ups from HLS (Landsat + Sentinel-2) and OPERA Sentinel-1 radar
+- nightly city lights
 - modal pan/zoom, date/layer controls, GIBS time lapses, and Google Maps links
 
 Optional credentials unlock:
 
-- Copernicus Sentinel-2 and Sentinel-1 regional imagery, scene lists, Sentinel time lapses, and GIF export
+- 10 m Copernicus Sentinel-2 and Sentinel-1 regional imagery, scene lists, Sentinel time lapses, and GIF export
 - Ask AI chat in the modal through OpenAI and/or Anthropic
 
 ## Requirements
@@ -177,7 +179,7 @@ npm run lint     # Run ESLint
 
 ## Data Sources
 
-- [NASA GIBS](https://www.earthdata.nasa.gov/technology/gibs): global and regional MODIS/VIIRS imagery plus analytic overlays. No API key is required.
+- [NASA GIBS](https://www.earthdata.nasa.gov/technology/gibs): global and regional MODIS/VIIRS imagery, 30 m HLS and OPERA close-ups, plus analytic overlays. No API key is required.
 - [Copernicus Data Space Ecosystem / Sentinel Hub APIs](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub.html): optional Sentinel-2 and Sentinel-1 regional imagery. OAuth client credentials are required.
 - [USGS Earthquake Hazards Program](https://earthquake.usgs.gov/earthquakes/feed/): recent earthquake overlay.
 - [NASA EONET](https://eonet.gsfc.nasa.gov/): volcano and severe-storm event overlays.

@@ -83,7 +83,8 @@ export function CameraHotkeys() {
   const selectGlobeLayer = useCallback((id: string) => {
     const provider = getImageryProvider(id);
 
-    if (provider.sentinelVariantId) {
+    // Regional-only layers have no global texture, so they carry into the modal.
+    if (!provider.layerId) {
       setLayer(id);
       return;
     }

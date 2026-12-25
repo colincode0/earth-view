@@ -3,7 +3,7 @@ import type { BoundingBox } from "../types/imagery";
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 const ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 const OPENAI_MODEL = "gpt-5.2";
-const ANTHROPIC_MODEL = "claude-opus-4-1-20250805";
+const ANTHROPIC_MODEL = "claude-opus-5-6";
 
 export type AskProvider = "openai" | "anthropic";
 
@@ -82,6 +82,7 @@ type AnthropicResponse = {
     type?: string;
     text?: string;
   }>;
+  stop_reason?: string | null;
   usage?: unknown;
 };
 
@@ -449,7 +450,9 @@ function anthropicBody(
 
   return {
     model: ANTHROPIC_MODEL,
-    max_tokens: 4000,
+    // Includes the model's thinking, which is always on.
+    max_tokens: 16000,
+    output_config: { effort: "medium" },
     system: systemPrompt(),
     messages: [
       ...priorMessages,
@@ -549,6 +552,15 @@ function dataUrlParts(dataUrl: string) {
   };
 }
 
+function assertAnthropicStop(stopReason?: string | null) {
+  if (stopReason === "refusal") {
+    throw new AskViewError(
+      "Claude declined to answer this one. Try rephrasing, or switch to OpenAI.",
+      502,
+    );
+  }
+}
+
 async function callAnthropic(
   request: ReturnType<typeof validateRequest>,
   apiKey: string,
@@ -571,6 +583,7 @@ async function callAnthropic(
   }
 
   const body = (await response.json()) as AnthropicResponse;
+  assertAnthropicStop(body.stop_reason);
   const parsed = splitBriefing(anthropicText(body));
   const sources = sourcesFrom(body);
 
@@ -763,7 +776,7 @@ async function callAnthropicStream(
   await readEventStream(response, async (event) => {
     const typedEvent = event as {
       type?: string;
-      delta?: { type?: string; text?: string };
+      delta?: { type?: string; text?: string; stop_reason?: string };
       error?: { message?: string };
       usage?: unknown;
     };
@@ -790,6 +803,7 @@ async function callAnthropicStream(
 
     if (typedEvent.type === "message_delta") {
       usage = typedEvent.usage;
+      assertAnthropicStop(typedEvent.delta?.stop_reason);
     }
   });
 

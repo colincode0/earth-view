@@ -9,6 +9,7 @@ type EarthProps = {
   imageryVisible: boolean;
   textureUrl: string;
   upgradeTextureUrl?: string;
+  displayGain?: number;
   overlayTextures?: OverlayTexture[];
   overlayOpacity?: number;
   onSelect: (lat: number, lon: number) => void;
@@ -257,6 +258,7 @@ export function Earth({
   imageryVisible,
   textureUrl,
   upgradeTextureUrl,
+  displayGain = 1,
   overlayTextures,
   overlayOpacity = 0.75,
   onSelect,
@@ -278,7 +280,11 @@ export function Earth({
       <mesh onClick={handleClick} onContextMenu={handleContextMenu}>
         <sphereGeometry args={[1, 128, 128]} />
         {imageryVisible ? (
-          <meshBasicMaterial key="imagery" map={texture} />
+          <meshBasicMaterial
+            key="imagery"
+            map={texture}
+            color={[displayGain, displayGain, displayGain]}
+          />
         ) : (
           <meshBasicMaterial key="hidden-imagery" colorWrite={false} depthWrite />
         )}

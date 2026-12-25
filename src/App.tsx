@@ -1,4 +1,5 @@
 import { Satellite } from "lucide-react";
+import { useEffect } from "react";
 import { Globe } from "@/components/Globe/Globe";
 import { CameraHotkeys } from "@/components/Globe/CameraHotkeys";
 import { MaxZoomImagery } from "@/components/Globe/MaxZoomImagery";
@@ -8,13 +9,25 @@ import { getImageryProvider } from "@/providers/registry";
 import { useAppStore } from "@/store/useAppStore";
 
 export default function App() {
+  const setSentinelConfigured = useAppStore((state) => state.setSentinelConfigured);
+
+  // Decides whether close-ups open on Sentinel-2 or the no-account HLS layer.
+  useEffect(() => {
+    fetch("/api/sentinel-status")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { configured?: boolean } | null) =>
+        setSentinelConfigured(body?.configured === true),
+      )
+      .catch(() => setSentinelConfigured(false));
+  }, [setSentinelConfigured]);
+
   const date = useAppStore((state) => state.date);
   const layerId = useAppStore((state) => state.layerId);
   const globeView = useAppStore((state) => state.globeView);
   const provider = getImageryProvider(layerId);
   const captureLabel = provider.sentinelVariantId
     ? formatSentinelCaptureTime(date, provider.sentinelVariantId, globeView?.lon)
-    : formatGibsCaptureTime(date, provider.id, globeView?.lon);
+    : formatGibsCaptureTime(provider.resolveDate(date), provider.id, globeView?.lon);
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-space">

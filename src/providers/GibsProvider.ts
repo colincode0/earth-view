@@ -14,6 +14,8 @@ type GibsLayerConfig = {
   caveat: string;
   overlayOnly?: boolean;
   fixedDate?: string;
+  endDate?: string;
+  displayGain?: number;
 };
 
 function bboxParam(bbox: BoundingBox) {
@@ -67,6 +69,41 @@ export function buildGlobalGibsTextureUrl(
   );
 }
 
+// Adds the image onto itself, which works in browsers without canvas filters.
+async function brightenImage(url: string, gain: number, signal?: AbortSignal) {
+  const response = await fetch(url, { signal });
+
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) {
+    throw new Error("NASA GIBS imagery is unavailable right now.");
+  }
+
+  const bitmap = await createImageBitmap(await response.blob());
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const context = canvas.getContext("2d");
+
+  if (!context) {
+    throw new Error("This browser could not compose the imagery.");
+  }
+
+  context.globalCompositeOperation = "lighter";
+
+  for (let remaining = gain; remaining > 0; remaining -= 1) {
+    context.globalAlpha = Math.min(1, remaining);
+    context.drawImage(bitmap, 0, 0);
+  }
+
+  bitmap.close();
+
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("Could not compose the imagery."))),
+      "image/png",
+    );
+  });
+}
+
 export class GibsProvider implements ImageryProvider {
   id: string;
   layerId: string;
@@ -82,6 +119,8 @@ export class GibsProvider implements ImageryProvider {
   sentinelVariantId?: string;
   overlayOnly: boolean;
   fixedDate?: string;
+  endDate?: string;
+  displayGain?: number;
 
   constructor(config: GibsLayerConfig) {
     this.id = config.id;
@@ -95,13 +134,24 @@ export class GibsProvider implements ImageryProvider {
     this.caveat = config.caveat;
     this.overlayOnly = config.overlayOnly ?? false;
     this.fixedDate = config.fixedDate;
+    this.endDate = config.endDate;
+    this.displayGain = config.displayGain;
   }
 
   resolveDate(date: string) {
-    return this.fixedDate ?? date;
+    if (this.fixedDate) {
+      return this.fixedDate;
+    }
+
+    return this.endDate && date > this.endDate ? this.endDate : date;
   }
 
   async fetchImage(params: ImageryRequest) {
-    return buildGibsWmsUrl(this.layerId, { ...params, date: this.resolveDate(params.date) });
+    const url = buildGibsWmsUrl(this.layerId, {
+      ...params,
+      date: this.resolveDate(params.date),
+    });
+
+    return this.displayGain ? brightenImage(url, this.displayGain, params.signal) : url;
   }
 }

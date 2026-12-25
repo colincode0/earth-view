@@ -360,7 +360,7 @@ export function Globe() {
   const setOverlayLoadStatus = useAppStore((state) => state.setOverlayLoadStatus);
   const provider = getImageryProvider(layerId);
   const globeProvider = provider.layerId ? provider : getImageryProvider("viirs-noaa20");
-  const baseDate = globeProvider.fixedDate ?? date;
+  const baseDate = globeProvider.resolveDate(date);
   const textureUrl = buildGlobalGibsTextureUrl(globeProvider.layerId ?? "", baseDate, {
     width: INITIAL_GLOBE_TEXTURE_WIDTH,
   });
@@ -374,7 +374,7 @@ export function Globe() {
         .map((id) => {
           const overlay = getImageryProvider(id);
           if (!overlay.layerId) return null;
-          const overlayDate = overlay.fixedDate ?? date;
+          const overlayDate = overlay.resolveDate(date);
           return {
             id,
             url: buildGlobalGibsTextureUrl(overlay.layerId, overlayDate, { transparent: true }),
@@ -433,6 +433,7 @@ export function Globe() {
             imageryVisible={imageryVisible}
             textureUrl={textureUrl}
             upgradeTextureUrl={upgradeTextureUrl}
+            displayGain={globeProvider.displayGain}
             overlayTextures={overlayTextures}
             onSelect={selectPoint}
             onReady={handleEarthReady}

@@ -44,7 +44,7 @@ At max zoom, `MaxZoomImagery.tsx` overlays a regional 2D image for the current v
 
 The globe backdrop follows this detailed view through a detail-only store request, `globeDetailViewRequest`. `Globe.tsx` handles that request by moving the camera to the requested detail center and matching the requested lat/lon span as closely as the sphere camera allows. This keeps exposed globe edges visually lined up without letting the globe feed state back into the detailed overlay. The detailed image is fully opaque during in-pass zoom so unavoidable flat-map-vs-sphere projection differences do not bleed through the image.
 
-The detailed pass is currently capped at `DETAILED_VIEW_MIN_LON_SPAN = 5.59263`. A small banner reminds users that Shift-click opens higher-resolution regional imagery in the modal. Zooming back out to the entry span hands the wheel back to normal globe zoom. The detailed pass also renders selected GIBS overlays as aligned regional WMS images and draws NASA GIBS `Reference_Features` boundaries when boundary lines are enabled.
+With the default NOAA-20 layer, zooming in below `DETAILED_VIEW_MIN_LON_SPAN = 5.59263` hands over to the 30 m HLS mosaic, which can zoom to its `minLonSpan` of 0.5 degrees. Other daily layers stop at the 5.59263 cap. A small banner reminds users that Shift-click opens higher-resolution regional imagery in the modal. Zooming back out to the entry span hands the wheel back to normal globe zoom. The detailed pass also renders selected GIBS overlays as aligned regional WMS images and draws NASA GIBS `Reference_Features` boundaries when boundary lines are enabled.
 
 Sentinel layers are regional-only providers. They can be selected for the modal and detailed regional workflow, but they are not wrapped as true globe textures. When a Sentinel provider is selected outside the regional renderer, the globe keeps a default global VIIRS true-color base while the modal renders the Sentinel layer through the server/API flow.
 
@@ -87,14 +87,23 @@ Most base imagery and analytic overlays come from NASA GIBS WMS.
 
 Base-capable GIBS providers:
 
-- MODIS Terra true color
+- VIIRS NOAA-20 true color (default)
+- VIIRS NOAA-21 true color
 - MODIS Aqua true color
-- VIIRS SNPP true color
-- VIIRS NOAA-20 true color
-- VIIRS SNPP SWIR false color
-- VIIRS SNPP cloud/snow false color
 - VIIRS NOAA-20 SWIR false color
-- VIIRS Black Marble night lights
+- VIIRS NOAA-21 cloud/snow false color
+- NOAA-20 nightly city lights, brightened for display with `displayGain`
+- VIIRS Black Marble night lights (2016 composite)
+- Archives: MODIS Terra true color (through 2026-11-30) and VIIRS SNPP true color, SWIR, and cloud/snow (through 2026-11-01)
+
+Terra stopped collecting on December 1, 2026 and Suomi NPP stopped delivering data on November 2, 2026. Their layers set `endDate`, so later dates show the last full day.
+
+Regional 30 m providers, no credentials needed:
+
+- HLS True Color: Landsat 8/9 and Sentinel-2, with NOAA-20 filling gaps
+- OPERA Radar: terrain-corrected Sentinel-1
+
+These cover only narrow strips each day. `GibsMosaicProvider` stacks the newest passes first and works back through `lookbackDays` until the view is full, then reports the dates it used. Their time lapses search backwards for separate passes that cover most of the view.
 
 Overlay-only GIBS providers:
 
@@ -103,7 +112,7 @@ Overlay-only GIBS providers:
 - AMSR2 precipitable water
 - GHRSST sea surface temperature
 - MODIS chlorophyll-a
-- MODIS snow cover
+- VIIRS snow cover
 - AMSR2 sea ice concentration
 - VIIRS active fires
 - MODIS active fires
@@ -123,7 +132,7 @@ Regional Sentinel layers use Copernicus Data Space / Sentinel Hub APIs through s
 - Sentinel-2 SWIR
 - Sentinel-1 Radar
 
-Sentinel requests require credentials. Without credentials, NASA GIBS globe and regional views still work, but Sentinel image rendering and scene searches return a configuration error.
+Sentinel requests require credentials. Without credentials, the modal opens on HLS instead of Sentinel-2 (the app checks `/api/sentinel-status` at startup) and all NASA GIBS views still work, but Sentinel image rendering and scene searches return a configuration error.
 
 Sentinel variants live in `src/lib/sentinelVariants.ts`. Each variant defines its collection, nominal resolution, request window, metadata, and evalscript. The server layer handles access tokens, Process API image requests, Catalog API scene searches, Sentinel-2 cloud filtering, and scene de-duplication by minute.
 
@@ -161,7 +170,7 @@ Responses stream through `/api/ask-view-stream`. The prompt asks the model to tr
 Current model constants in `src/server/askView.ts`:
 
 - OpenAI: `gpt-5.2` through the Responses API
-- Anthropic: `claude-opus-4-1-20250805` through the Messages API
+- Anthropic: `claude-opus-5-6` through the Messages API
 
 Both provider requests include web-search tools where supported. `/api/ask-view` remains available as a non-streaming endpoint, but the UI uses the streaming endpoint.
 
@@ -225,7 +234,8 @@ npm run lint     # Run ESLint
 |   |-- ask-view.ts            # Vercel-style JSON endpoint for AI view analysis
 |   |-- ask-view-stream.ts     # Vercel-style SSE endpoint for streaming AI view analysis
 |   |-- sentinel-image.ts      # Vercel-style endpoint for Sentinel Process API image renders
-|   `-- sentinel-scenes.ts     # Vercel-style endpoint for Sentinel Catalog scene searches
+|   |-- sentinel-scenes.ts     # Vercel-style endpoint for Sentinel Catalog scene searches
+|   `-- sentinel-status.ts     # Reports whether Copernicus credentials are configured
 |-- src/
 |   |-- App.tsx                # Top-level app shell and globe/modal composition
 |   |-- main.tsx               # React entry point
@@ -243,6 +253,7 @@ npm run lint     # Run ESLint
 |   |   `-- utils.ts           # Shared class-name utility
 |   |-- providers/
 |   |   |-- GibsProvider.ts    # NASA GIBS WMS URL builder/provider implementation
+|   |   |-- GibsMosaicProvider.ts # Multi-day mosaics for 30 m HLS and OPERA layers
 |   |   |-- SentinelProvider.ts # Copernicus Sentinel regional provider implementation
 |   |   `-- registry.ts        # Registered imagery providers
 |   |-- server/
@@ -292,7 +303,7 @@ Globe camera controls adapt interaction speed by camera distance. Scroll zoom an
 
 Regional imagery follows the interface in `src/types/imagery.ts`. `GibsProvider` produces WMS `GetMap` URLs and can be marked `overlayOnly` for analytic products. `SentinelProvider` implements the same interface by calling `/api/sentinel-image`.
 
-`src/providers/registry.ts` is the main place to add, remove, or reorder imagery. `modalImageryProviders` lists Sentinel providers first and then includes only non-overlay GIBS base imagery. Overlay-only products stay in the globe overlay selector.
+`src/providers/registry.ts` is the main place to add, remove, or reorder imagery. `modalImageryProviders` lists Sentinel providers first, then the 30 m mosaics, and then includes only non-overlay GIBS base imagery. Overlay-only products stay in the globe overlay selector.
 
 ### Server Layer
 
@@ -300,6 +311,7 @@ Regional imagery follows the interface in `src/types/imagery.ts`. `GibsProvider`
 
 - `POST /api/sentinel-image`
 - `POST /api/sentinel-scenes`
+- `GET /api/sentinel-status`
 - `POST /api/ask-view`
 - `POST /api/ask-view-stream`
 
@@ -314,6 +326,9 @@ For a NASA GIBS WMS base layer:
 1. Add a `GibsProvider` entry in `src/providers/registry.ts`.
 2. Set `layerId`, display metadata, satellite, category, nominal resolution, summary, best-use note, and caveat.
 3. Leave `overlayOnly` unset so the layer can appear as base imagery.
+4. Set `endDate` if the satellite has stopped collecting.
+
+For a high-resolution GIBS layer with narrow daily coverage, add a `GibsMosaicProvider` entry instead.
 
 For a NASA GIBS overlay:
 
