@@ -4,7 +4,7 @@
 
 # Earth View
 
-Earth View is an open-source satellite imagery explorer built with React, Vite, Three.js, Tailwind CSS, and Zustand. It starts with a 3D NASA GIBS globe, lets you zoom into a detailed regional pass, and opens a modal workspace for higher-resolution inspection, Sentinel imagery, time lapses, Google Maps handoff, and optional AI-assisted image analysis.
+Earth View is an open-source satellite imagery explorer built with React, Vite, Three.js, Tailwind CSS, and Zustand. It starts with a 3D NASA GIBS globe, lets you zoom into a detailed regional pass, and opens a modal workspace for higher-resolution inspection, Sentinel imagery, time lapses, and Google Maps handoff.
 
 ## Download for Windows
 
@@ -12,7 +12,7 @@ Not a developer? Grab the desktop app — no setup required:
 
 **[⬇ Download Earth View for Windows](https://github.com/colincode0/earth-view/releases/latest/download/Earth-View-Setup.exe)**
 
-Run the installer (on first launch Windows may show a SmartScreen warning — click **More info → Run anyway**). The NASA globe works right away. To unlock Sentinel imagery and Ask AI, add your own free [Copernicus](https://shapps.dataspace.copernicus.eu/dashboard/) keys (and optional OpenAI / Anthropic keys) in the app's **Settings** window. Build details: [desktop/README.md](desktop/README.md).
+Run the installer (on first launch Windows may show a SmartScreen warning — click **More info → Run anyway**). The NASA globe works right away. To unlock Sentinel imagery, add your own free [Copernicus](https://shapps.dataspace.copernicus.eu/dashboard/) keys in the app's **Settings** window. Build details: [desktop/README.md](desktop/README.md).
 
 This README is focused on getting a new copy running from scratch. For deeper architecture notes and feature details, see [README-extended.md](README-extended.md).
 
@@ -25,12 +25,13 @@ You can run the app immediately with no credentials. The no-key mode includes:
 - GIBS analytic overlays
 - borders, graticule, city labels, and activity overlays
 - detailed max-zoom regional GIBS imagery
+- 30 m close-ups from HLS (Landsat + Sentinel-2) and OPERA Sentinel-1 radar
+- nightly city lights
 - modal pan/zoom, date/layer controls, GIBS time lapses, and Google Maps links
 
-Optional credentials unlock:
+Without keys, close-ups open on HLS, and the Sentinel layers stay hidden. Optional Copernicus credentials unlock:
 
-- Copernicus Sentinel-2 and Sentinel-1 regional imagery, scene lists, Sentinel time lapses, and GIF export
-- Ask AI chat in the modal through OpenAI and/or Anthropic
+- 10 m Copernicus Sentinel-2 and Sentinel-1 regional imagery, scene lists, Sentinel time lapses, and GIF export
 
 ## Requirements
 
@@ -86,8 +87,6 @@ If you add or change `.env` values while the dev server is running, stop it and 
 ```bash
 COPERNICUS_CLIENT_ID=
 COPERNICUS_CLIENT_SECRET=
-OPENAI_API_KEY=
-ANTHROPIC_API_KEY=
 ```
 
 All of these are optional for basic NASA GIBS usage. Do not prefix them with `VITE_`; they are read by the local/API server layer and should not be exposed to browser code.
@@ -121,38 +120,6 @@ The app uses these credentials server-side to request access tokens from the Cop
 
 After saving `.env`, restart the dev server.
 
-## Ask AI Setup
-
-Ask AI is optional. It appears inside the modal and can analyze the currently displayed image with view context such as coordinates, date, imagery provider, bbox, scene metadata, and follow-up chat history.
-
-You can configure either provider or both.
-
-### OpenAI
-
-1. Create or open an OpenAI Platform account.
-2. Create an API key from the [OpenAI API keys page](https://platform.openai.com/api-keys).
-3. Add it to `.env`:
-
-```bash
-OPENAI_API_KEY=your_openai_key
-```
-
-OpenAI's current quickstart is here: [OpenAI developer quickstart](https://platform.openai.com/docs/quickstart).
-
-### Anthropic
-
-1. Create or open a Claude Console account.
-2. Create an API key from the Claude Console account settings.
-3. Add it to `.env`:
-
-```bash
-ANTHROPIC_API_KEY=your_anthropic_key
-```
-
-Anthropic's current API overview is here: [Claude API overview](https://docs.anthropic.com/en/api/getting-started).
-
-After saving `.env`, restart the dev server.
-
 ## How To Use The App
 
 On the globe:
@@ -172,7 +139,6 @@ In the modal:
 - Change the date or imagery layer from the sidebar.
 - Open Google Maps for the selected coordinate.
 - Build GIBS or Sentinel time lapses.
-- Use Ask AI when an OpenAI or Anthropic key is configured.
 
 ## Available Scripts
 
@@ -185,7 +151,7 @@ npm run lint     # Run ESLint
 
 ## Data Sources
 
-- [NASA GIBS](https://www.earthdata.nasa.gov/technology/gibs): global and regional MODIS/VIIRS imagery plus analytic overlays. No API key is required.
+- [NASA GIBS](https://www.earthdata.nasa.gov/technology/gibs): global and regional MODIS/VIIRS imagery, 30 m HLS and OPERA close-ups, plus analytic overlays. No API key is required.
 - [Copernicus Data Space Ecosystem / Sentinel Hub APIs](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub.html): optional Sentinel-2 and Sentinel-1 regional imagery. OAuth client credentials are required.
 - [USGS Earthquake Hazards Program](https://earthquake.usgs.gov/earthquakes/feed/): recent earthquake overlay.
 - [NASA EONET](https://eonet.gsfc.nasa.gov/): volcano and severe-storm event overlays.
@@ -200,20 +166,16 @@ For a hosted deployment:
 1. Install dependencies with `npm install`.
 2. Build with `npm run build`.
 3. Serve the generated `dist/` directory.
-4. Configure the same environment variables on the host for Sentinel and Ask AI features.
+4. Configure the same environment variables on the host for Sentinel imagery.
 5. Make sure the host supports the API routes in `api/` or adapt them to your server/runtime.
 
-NASA GIBS-only functionality does not require server-side credentials, but Sentinel and Ask AI do.
+NASA GIBS-only functionality does not require server-side credentials, but Sentinel does.
 
 ## Troubleshooting
 
-**The globe loads but Sentinel layers fail**
+**Sentinel layers are missing or fail**
 
 Check that `COPERNICUS_CLIENT_ID` and `COPERNICUS_CLIENT_SECRET` are set in `.env`, then restart the dev server. Also confirm the OAuth client is active in the Copernicus Data Space Sentinel Hub Dashboard.
-
-**Ask AI is visible but requests fail**
-
-Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, restart the dev server, and verify the provider account has billing/API access enabled.
 
 **Environment variables are not being picked up**
 

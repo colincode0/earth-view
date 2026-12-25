@@ -1,3 +1,4 @@
+/* global console */
 import { build } from "esbuild";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";

@@ -19,7 +19,7 @@ Read these files first, in this order:
 
 ## Mental Model
 
-Treat the globe view as the broad exploration surface. It renders a Three.js sphere with global NASA GIBS WMS textures, optional transparent GIBS overlays, boundary/city/event context, and camera-derived viewport state.
+Treat the globe view as the broad exploration surface. It renders a Three.js sphere with global NASA GIBS textures stitched from WMTS tiles (`src/lib/globeTextures.ts`, WMS fallback), optional transparent GIBS overlays, boundary/city/event context, and camera-derived viewport state.
 
 The globe does not render Sentinel as a true sphere texture. If the active provider has no `layerId`, `Globe.tsx` falls back to `viirs-noaa20` for the global texture. Sentinel imagery belongs to max-zoom/regional/modal flows.
 
@@ -29,7 +29,8 @@ The globe does not render Sentinel as a true sphere texture. If the active provi
 - `src/components/Globe/Earth.tsx`: texture loading/caching, sphere mesh, shift-click and right-click selection handlers.
 - `src/components/Globe/MaxZoomImagery.tsx`: flat detailed imagery overlay, viewport bbox math, drag-to-pan, shift/right-click selection from image coordinates.
 - `src/components/Globe/CameraHotkeys.tsx`: imagery panel, number-key layer switching, visibility toggle, overlay add/reorder/remove, overlay load icons, activity toggles.
-- `src/components/Globe/BoundaryLines.tsx`: Natural Earth boundaries and graticule geometry.
+- `frameloop="demand"`: the canvas only draws on change. Call `invalidate()` after moving the camera or mutating scene objects outside React.
+- `src/components/Globe/BoundaryLines.tsx`: Natural Earth boundaries (from `src/assets/boundaries.bin`, built by `scripts/build-boundaries.mjs`) and graticule geometry.
 - `src/components/Globe/CityLabels.tsx`: tiered globe labels hidden when modal or max-zoom overlay is active, with low HTML z-index so app panels stay above labels.
 - `src/components/Globe/EventOverlays/*`: USGS/EONET fetches, marker details, hover popups, and markers/tracks.
 - `src/lib/geo.ts`: lat/lon vector math, bbox math, zoom conversions, coordinate formatting.
@@ -39,6 +40,7 @@ The globe does not render Sentinel as a true sphere texture. If the active provi
 `useAppStore` is the contract between the globe and the rest of the app.
 
 - `globeView`: current center lat/lon, spans, camera distance, and `atMaxZoom`.
+- `imageryMode` / `date`: the header switch. "Full day" uses the newest complete day; "Latest" sets `date` to today (UTC). Layers with `hasPartialDays` then draw today's passes over the day before (`src/lib/partialDay.ts`), HLS/OPERA/Sentinel search from today, and every other layer stays on the newest complete day through `resolveDate`.
 - `layerId`: active imagery provider.
 - `overlayLayerIds`: ordered GIBS overlay stack.
 - `overlayLoadStatuses`: per-overlay loading/loaded status keyed by provider id and texture URL.
@@ -59,6 +61,8 @@ When changing globe behavior, preserve this state contract unless the user expli
 - Lets drag gestures update the globe center with `focusGlobeAt`.
 - Converts image click coordinates back to lat/lon and passes an `imageryView` into `selectPoint`, so the modal can open at a matching regional scale.
 - Suppresses itself on scroll-out and returns when max-zoom state is re-entered.
+
+The globe must stay lined up behind the image so a drag looks like a high-res patch sliding over the surface. The camera stops at `MIN_GLOBE_DISTANCE` (about 5.6 degrees wide), so for closer views (HLS, OPERA) `AdaptiveControls` narrows the lens with `camera.zoom`. `MaxZoomImagery` also puts a wider NOAA-20 image between the globe and the close-up, because the globe texture alone is a blur at that scale. After changing zoom limits, hold a drag partway at the closest zoom and check that coastlines meet across the image edge.
 
 Do not treat max zoom as only visual decoration; it is part of the modal handoff.
 

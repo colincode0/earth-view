@@ -1,7 +1,8 @@
 import { Layers } from "lucide-react";
 import type { ReactNode } from "react";
 import { Label } from "@/components/ui/label";
-import { modalImageryProviders } from "@/providers/registry";
+import { getModalImageryProviders } from "@/providers/registry";
+import { useAppStore } from "@/store/useAppStore";
 
 type LayerSwitcherProps = {
   value: string;
@@ -10,6 +11,8 @@ type LayerSwitcherProps = {
 };
 
 export function LayerSwitcher({ value, onValueChange, action }: LayerSwitcherProps) {
+  const providers = getModalImageryProviders(useAppStore((state) => state.sentinelConfigured));
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
@@ -20,7 +23,7 @@ export function LayerSwitcher({ value, onValueChange, action }: LayerSwitcherPro
         {action}
       </div>
       <div className="space-y-1">
-        {modalImageryProviders.map((provider, index) => {
+        {providers.map((provider, index) => {
           const selected = provider.id === value;
 
           return (

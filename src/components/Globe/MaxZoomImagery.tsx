@@ -20,11 +20,22 @@ import {
 import { buildGibsWmsUrl } from "@/providers/GibsProvider";
 import { getImageryProvider } from "@/providers/registry";
 import { useAppStore } from "@/store/useAppStore";
-import type { BoundingBox } from "@/types/imagery";
+import { formatMosaicCapture } from "@/lib/captureTime";
+import type { BoundingBox, MosaicInfo } from "@/types/imagery";
 
 const MAX_IMAGE_SIZE = 1800;
 const DETAILED_BOUNDARY_LAYER_ID = "Reference_Features";
 const DETAILED_VIEW_MIN_LON_SPAN = 5.59263;
+// Past the point where daily imagery runs out of detail, the default layer hands
+// over to the 30 m mosaic so zooming in keeps getting sharper.
+const CLOSE_UP_SOURCE_LAYER_ID = "viirs-noaa20";
+const CLOSE_UP_LAYER_ID = "hls-true-color";
+// The globe texture is only a blur behind a close-up, so a daily image covering
+// this many views across sits between the two and shows while dragging.
+const SURROUNDINGS_VIEW_SPANS = 4;
+const SURROUNDINGS_MAX_VIEW_SPANS = 10;
+const SURROUNDINGS_MARGIN_VIEWS = 0.75;
+const SURROUNDINGS_WIDTH = 1200;
 // ~the modal's per-tick span ratio: (12 / 0.09)^(1/100) from its percent curve.
 const ZOOM_STEP_FACTOR = 1.05;
 const ZOOM_SHIFT_TICKS = 3;
@@ -112,6 +123,23 @@ function transformForBboxes(
   };
 }
 
+function surroundingsStillFit(surroundings: BoundingBox, view: ZoomViewState) {
+  const needed = bboxFromViewport(
+    view.lat,
+    view.lon,
+    view.latSpan * (1 + 2 * SURROUNDINGS_MARGIN_VIEWS),
+    view.lonSpan * (1 + 2 * SURROUNDINGS_MARGIN_VIEWS),
+  );
+
+  return (
+    needed.minLat >= surroundings.minLat &&
+    needed.maxLat <= surroundings.maxLat &&
+    needed.minLon >= surroundings.minLon &&
+    needed.maxLon <= surroundings.maxLon &&
+    surroundings.maxLon - surroundings.minLon <= view.lonSpan * SURROUNDINGS_MAX_VIEW_SPANS
+  );
+}
+
 function bboxCacheKey(bbox: BoundingBox) {
   return [
     bbox.minLat,
@@ -168,6 +196,8 @@ export function MaxZoomImagery() {
   const [displayedBbox, setDisplayedBbox] = useState<BoundingBox | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mosaic, setMosaic] = useState<{ providerId: string; info: MosaicInfo } | null>(null);
+  const mosaicCacheRef = useRef(new Map<string, MosaicInfo>());
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [committedPan, setCommittedPan] = useState({ x: 0, y: 0 });
   const [dragStart, setDragStart] = useState<DragStart>(null);
@@ -176,12 +206,27 @@ export function MaxZoomImagery() {
   const [fadeOutLayer, setFadeOutLayer] = useState<{ url: string; transform: string } | null>(
     null,
   );
+  const [surroundings, setSurroundings] = useState<{
+    url: string;
+    bbox: BoundingBox;
+    date: string;
+  } | null>(null);
   const [viewportSize, setViewportSize] = useState({
     width: typeof window === "undefined" ? 1600 : window.innerWidth,
     height: typeof window === "undefined" ? 1000 : window.innerHeight,
   });
 
-  const provider = getImageryProvider(layerId);
+  const layerProvider = getImageryProvider(layerId);
+  const closeUpProvider =
+    layerId === CLOSE_UP_SOURCE_LAYER_ID ? getImageryProvider(CLOSE_UP_LAYER_ID) : null;
+  const provider =
+    closeUpProvider &&
+    zoomState &&
+    zoomState.committed.lonSpan < DETAILED_VIEW_MIN_LON_SPAN * 0.999
+      ? closeUpProvider
+      : layerProvider;
+  const minLonSpan =
+    (closeUpProvider ?? layerProvider).minLonSpan ?? DETAILED_VIEW_MIN_LON_SPAN;
   const loadingMessage = provider.loadingMessage ?? "Loading detailed pass";
   const updatingMessage = provider.loadingMessage
     ? `Updating. ${provider.loadingMessage}`
@@ -227,6 +272,21 @@ export function MaxZoomImagery() {
   const imageScaleX = zoomTransform?.scaleX ?? 1;
   const imageScaleY = zoomTransform?.scaleY ?? 1;
   const imageTransform = `translate(${pan.x}px, ${pan.y}px) scale(${imageScaleX}, ${imageScaleY})`;
+  const closeUpView =
+    zoomState && zoomState.committed.lonSpan < DETAILED_VIEW_MIN_LON_SPAN * 0.999
+      ? zoomState.committed
+      : null;
+  const surroundingsTransform = (() => {
+    if (!closeUpView || !surroundings || surroundings.date !== date || !zoomPreviewBbox) {
+      return null;
+    }
+
+    const transform = transformForBboxes(viewportSize, surroundings.bbox, zoomPreviewBbox);
+    const x = transform.pan.x + (dragStart ? pan.x - dragStart.originX : 0);
+    const y = transform.pan.y + (dragStart ? pan.y - dragStart.originY : 0);
+
+    return `translate(${x}px, ${y}px) scale(${transform.scaleX}, ${transform.scaleY})`;
+  })();
   const boundaryImageUrl = labelBbox
     ? buildGibsWmsUrl(
         DETAILED_BOUNDARY_LAYER_ID,
@@ -258,7 +318,7 @@ export function MaxZoomImagery() {
             overlay.layerId,
             {
               bbox: labelBbox,
-              date: overlay.fixedDate ?? date,
+              date: overlay.resolveDate(date),
               width: imageWidth,
               height: imageHeight,
             },
@@ -315,6 +375,7 @@ export function MaxZoomImagery() {
     }
 
     imageCacheRef.current.clear();
+    mosaicCacheRef.current.clear();
   }, [revokeImageUrl]);
 
   function clearZoomCommitTimer() {
@@ -410,6 +471,7 @@ export function MaxZoomImagery() {
     }
 
     let cancelled = false;
+    const abortController = new AbortController();
     const requestVersion = requestVersionRef.current;
     const paneSize = viewportSize;
     const nextCacheScope = cacheScope;
@@ -417,6 +479,8 @@ export function MaxZoomImagery() {
     const nextVisibleScope = cacheKey;
 
     function applyLoadedImage(nextImageUrl: string) {
+      const info = mosaicCacheRef.current.get(cacheKey);
+      setMosaic(info ? { providerId: provider.id, info } : null);
       setImageUrl(nextImageUrl);
       setDisplayedBbox(requestBbox);
 
@@ -479,7 +543,14 @@ export function MaxZoomImagery() {
     }
 
     provider
-      .fetchImage({ bbox: requestBbox, date, width: imageWidth, height: imageHeight })
+      .fetchImage({
+        bbox: requestBbox,
+        date,
+        width: imageWidth,
+        height: imageHeight,
+        signal: abortController.signal,
+        onMosaic: (info) => mosaicCacheRef.current.set(cacheKey, info),
+      })
       .then(async (result) => {
         if (cancelled || requestVersion !== requestVersionRef.current) {
           return;
@@ -502,15 +573,20 @@ export function MaxZoomImagery() {
         imageCacheRef.current.set(cacheKey, nextImageUrl);
         applyLoadedImage(nextImageUrl);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!cancelled && requestVersion === requestVersionRef.current) {
-          setError("Detailed imagery is unavailable for this view.");
+          setError(
+            provider.isMosaic && error instanceof Error
+              ? error.message
+              : "Detailed imagery is unavailable for this view.",
+          );
           setLoading(false);
         }
       });
 
     return () => {
       cancelled = true;
+      abortController.abort();
     };
     // imageUrl/fadeOutLayer are only read to protect on-screen blob URLs from
     // cache eviction; re-running on their changes would refetch needlessly.
@@ -530,6 +606,55 @@ export function MaxZoomImagery() {
     revokeImageUrl,
     viewportSize,
   ]);
+
+  useEffect(() => {
+    if (
+      !closeUpView ||
+      (surroundings?.date === date && surroundingsStillFit(surroundings.bbox, closeUpView))
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const source = getImageryProvider(CLOSE_UP_SOURCE_LAYER_ID);
+    const nextBbox = bboxFromViewport(
+      closeUpView.lat,
+      closeUpView.lon,
+      closeUpView.latSpan * SURROUNDINGS_VIEW_SPANS,
+      closeUpView.lonSpan * SURROUNDINGS_VIEW_SPANS,
+    );
+    const abortController = new AbortController();
+
+    source
+      .fetchImage({
+        bbox: nextBbox,
+        date,
+        width: SURROUNDINGS_WIDTH,
+        height: Math.max(1, Math.round(SURROUNDINGS_WIDTH / aspect)),
+        signal: abortController.signal,
+      })
+      .then(async (result) => {
+        if (cancelled) return;
+        const url = createImageUrl(result);
+        await preloadImage(url);
+
+        if (cancelled) {
+          revokeImageUrl(url);
+          return;
+        }
+
+        revokeImageUrl(surroundings?.url);
+        setSurroundings({ url, bbox: nextBbox, date });
+      })
+      .catch(() => {
+        // The globe texture still shows behind the close-up.
+      });
+
+    return () => {
+      cancelled = true;
+      abortController.abort();
+    };
+  }, [aspect, closeUpView, createImageUrl, date, revokeImageUrl, surroundings]);
 
   useEffect(() => {
     const urls = objectUrlsRef.current;
@@ -705,7 +830,7 @@ export function MaxZoomImagery() {
     const factor = Math.pow(ZOOM_STEP_FACTOR, event.shiftKey ? ZOOM_SHIFT_TICKS : 1);
     const nextLonSpan = clamp(
       zoomingIn ? current.lonSpan / factor : current.lonSpan * factor,
-      DETAILED_VIEW_MIN_LON_SPAN,
+      Math.min(minLonSpan, floorLonSpan),
       floorLonSpan,
     );
 
@@ -845,6 +970,17 @@ export function MaxZoomImagery() {
         requestGlobeZoom(event.deltaY, event.shiftKey);
       }}
     >
+      {surroundings && surroundingsTransform && (
+        <img
+          src={surroundings.url}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="pointer-events-none absolute inset-0 h-full w-full select-none"
+          style={{ transform: surroundingsTransform, transformOrigin: "center" }}
+        />
+      )}
+
       {fadeOutLayer && (
         <img
           key={`fade-${fadeOutLayer.url}`}
@@ -1061,11 +1197,16 @@ export function MaxZoomImagery() {
         </div>
       )}
 
-      <div className="pointer-events-none absolute left-4 top-28 z-10 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-md border border-white/10 bg-background/55 px-3 py-2 text-sm text-white/85 shadow-2xl backdrop-blur md:left-6">
+      <div className="pointer-events-none absolute left-4 top-28 z-10 flex max-w-[min(20rem,calc(100vw-2rem))] flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-white/10 bg-background/55 px-3 py-2 text-sm text-white/85 shadow-2xl backdrop-blur md:left-6">
         <MapPinned className="h-4 w-4 text-primary" />
         <span className="font-medium">{provider.name}</span>
         <span className="text-muted-foreground">{formatCoordinates(infoCenter.lat, infoCenter.lon)}</span>
         <span className="text-muted-foreground">{formatApproxDistance(wideKm / 111)} wide</span>
+        {mosaic && mosaic.providerId === provider.id ? (
+          <span className="basis-full text-xs text-muted-foreground">
+            {formatMosaicCapture(mosaic.info, provider.name, provider.gapFillName)}
+          </span>
+        ) : null}
       </div>
 
       <div className="pointer-events-none absolute left-1/2 top-32 z-20 flex -translate-x-1/2 items-center gap-2 rounded-md border border-primary/35 bg-background/70 px-3 py-2 text-sm text-white/90 shadow-2xl backdrop-blur">

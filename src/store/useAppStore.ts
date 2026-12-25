@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { getLatestTrueColorImagery } from "@/lib/dates";
+import { getDateForMode, getLatestTrueColorImagery, type ImageryMode } from "@/lib/dates";
 import {
   DEFAULT_IMAGERY_ZOOM_DEGREES,
   IMAGERY_ZOOM_MAX_DEGREES,
@@ -83,8 +83,11 @@ type AppState = {
   overlayLoadStatuses: Record<string, OverlayLoadStatus>;
   activityOverlays: Record<ActivityOverlayKey, boolean>;
   dateManuallySelected: boolean;
+  imageryMode: ImageryMode;
   layerManuallySelected: boolean;
   imageryZoomDegrees: number;
+  sentinelConfigured: boolean;
+  setSentinelConfigured: (configured: boolean) => void;
   selectPoint: (lat: number, lon: number, zoom?: number | ImageryView) => void;
   recenterPoint: (lat: number, lon: number) => void;
   setGlobeView: (view: GlobeView) => void;
@@ -99,6 +102,8 @@ type AppState = {
   ) => void;
   closeModal: () => void;
   setDate: (date: string) => void;
+  setImageryMode: (mode: ImageryMode) => void;
+  refreshDate: () => void;
   setLayer: (id: string) => void;
   setGlobeLayer: (id: string) => void;
   toggleImageryVisible: () => void;
@@ -115,9 +120,11 @@ type AppState = {
 };
 
 const initialTrueColorImagery = getLatestTrueColorImagery();
-const defaultModalLayerId =
+const SENTINEL_MODAL_LAYER_ID =
   modalImageryProviders.find((provider) => provider.sentinelVariantId)?.id ??
   initialTrueColorImagery.layerId;
+// 30 m imagery that works without Copernicus credentials.
+const KEYLESS_MODAL_LAYER_ID = "hls-true-color";
 
 // Shift-clicking from the detail view opens the modal at this consistent
 // regional framing centered on the click, rather than inheriting the (often
@@ -141,11 +148,13 @@ export const useAppStore = create<AppState>((set) => ({
   overlayLoadStatuses: {},
   activityOverlays: { earthquakes: false, volcanoes: false, storms: false },
   dateManuallySelected: false,
+  imageryMode: "full-day",
   layerManuallySelected: false,
   imageryZoomDegrees: DEFAULT_IMAGERY_ZOOM_DEGREES,
+  sentinelConfigured: false,
+  setSentinelConfigured: (sentinelConfigured) => set({ sentinelConfigured }),
   selectPoint: (lat, lon, zoom) =>
     set((state) => {
-      const latestTrueColorImagery = getLatestTrueColorImagery();
       const zoomDegrees = typeof zoom === "number" ? zoom : zoom?.lonSpan;
       // Latitude-aware so the opening framing is a true ~150 km wide regardless
       // of where on the globe the click lands.
@@ -167,8 +176,12 @@ export const useAppStore = create<AppState>((set) => ({
               layerManuallySelected: state.layerManuallySelected,
               overlayLayerIds: state.overlayLayerIds,
             },
-        date: state.dateManuallySelected ? state.date : latestTrueColorImagery.date,
-        layerId: state.layerManuallySelected ? state.layerId : defaultModalLayerId,
+        date: state.dateManuallySelected ? state.date : getDateForMode(state.imageryMode),
+        layerId: state.layerManuallySelected
+          ? state.layerId
+          : state.sentinelConfigured
+            ? SENTINEL_MODAL_LAYER_ID
+            : KEYLESS_MODAL_LAYER_ID,
         imageryZoomDegrees:
           typeof zoom === "object"
             ? regionalOpenZoom
@@ -247,6 +260,15 @@ export const useAppStore = create<AppState>((set) => ({
       };
     }),
   setDate: (date) => set({ date, dateManuallySelected: true }),
+  setImageryMode: (imageryMode) =>
+    set({ imageryMode, date: getDateForMode(imageryMode), dateManuallySelected: false }),
+  // Moves an open tab on to the next day. Waits while a close-up is open.
+  refreshDate: () =>
+    set((state) =>
+      state.modalOpen || state.dateManuallySelected
+        ? state
+        : { date: getDateForMode(state.imageryMode) },
+    ),
   setLayer: (layerId) =>
     set((state) => ({
       layerId,

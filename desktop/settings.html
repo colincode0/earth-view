@@ -151,8 +151,8 @@
     <h1>API Keys</h1>
     <p class="intro">
       Earth View works without any keys (NASA imagery). Paste your own keys below to unlock
-      Sentinel imagery and Ask AI. Keys are stored only on this computer and used to talk to the
-      providers directly.
+      Sentinel imagery. Keys are stored only on this computer and used to talk to Copernicus
+      directly.
     </p>
 
     <form id="form">
@@ -166,14 +166,6 @@
         <input id="COPERNICUS_CLIENT_ID" name="COPERNICUS_CLIENT_ID" autocomplete="off" spellcheck="false" />
         <label for="COPERNICUS_CLIENT_SECRET">Client Secret</label>
         <input id="COPERNICUS_CLIENT_SECRET" name="COPERNICUS_CLIENT_SECRET" type="password" autocomplete="off" spellcheck="false" />
-      </fieldset>
-
-      <fieldset>
-        <legend>Ask AI <span class="hint">(optional — either or both)</span></legend>
-        <label for="OPENAI_API_KEY">OpenAI API key</label>
-        <input id="OPENAI_API_KEY" name="OPENAI_API_KEY" type="password" autocomplete="off" spellcheck="false" />
-        <label for="ANTHROPIC_API_KEY">Anthropic API key</label>
-        <input id="ANTHROPIC_API_KEY" name="ANTHROPIC_API_KEY" type="password" autocomplete="off" spellcheck="false" />
       </fieldset>
 
       <div class="row">
@@ -192,10 +184,8 @@
       const FIELDS = [
         "COPERNICUS_CLIENT_ID",
         "COPERNICUS_CLIENT_SECRET",
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
       ];
-      const secretFields = ["COPERNICUS_CLIENT_SECRET", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+      const secretFields = ["COPERNICUS_CLIENT_SECRET"];
       const statusEl = document.getElementById("status");
 
       function setStatus(message, kind) {

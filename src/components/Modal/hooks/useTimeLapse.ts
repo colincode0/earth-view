@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getRecentIsoDates } from "@/lib/dates";
+import { getLatestCompleteDate, getRecentIsoDates } from "@/lib/dates";
 import { clamp } from "@/lib/geo";
 import { getSentinelVariant } from "@/lib/sentinelVariants";
 import type { BoundingBox, ImageryProvider } from "@/types/imagery";
@@ -69,6 +69,14 @@ function squareTimeLapseBbox(bbox: BoundingBox): BoundingBox {
     maxLon: lonRange.max,
   };
 }
+
+const PASS_SEARCH_DAYS_PER_FRAME = 12;
+// Previews are a few KB, so many days can be checked at once.
+const PASS_SEARCH_BATCH_DAYS = 24;
+const PASS_RENDER_CONCURRENCY = 6;
+const PASS_FRAME_SIZE = 1024;
+// Skip passes that only clip the corner of the view.
+const PASS_MIN_COVERAGE = 0.6;
 
 export function useTimeLapse({
   bbox,
@@ -166,13 +174,126 @@ export function useTimeLapse({
     [],
   );
 
+  // High-resolution passes are days apart, so walk back until enough are found.
+  async function loadPassTimeLapse(passCount: 7 | 30) {
+    if (!requestBbox || !provider.fetchSinglePass || !provider.measurePass) {
+      return;
+    }
+
+    const fetchSinglePass = provider.fetchSinglePass.bind(provider);
+    const measurePass = provider.measurePass.bind(provider);
+    const controller = beginTimeLapseRequest();
+    const searchDates = getRecentIsoDates(date, passCount * PASS_SEARCH_DAYS_PER_FRAME).reverse();
+    const requestFor = (passDate: string) => ({
+      bbox: requestBbox,
+      date: passDate,
+      signal: controller.signal,
+      width: PASS_FRAME_SIZE,
+      height: PASS_FRAME_SIZE,
+    });
+    const passes: TimeLapseFrame[] = [];
+    let found = 0;
+    let failures = 0;
+
+    setTimeLapseMode(passCount);
+    setTimeLapseOpen(true);
+    setTimeLapseFrames([]);
+    setTimeLapseError(null);
+    setTimeLapseLoadingProgress({ loaded: 0, total: passCount });
+    setTimeLapseLoading(true);
+
+    async function renderPasses(passDates: string[]) {
+      let next = 0;
+
+      async function renderNext() {
+        while (next < passDates.length) {
+          const passDate = passDates[next];
+          next += 1;
+
+          try {
+            const blob = await fetchSinglePass(requestFor(passDate));
+
+            if (!isCurrentTimeLapseRequest(controller)) {
+              return;
+            }
+
+            passes.push({ date: passDate, imageUrl: createObjectUrl(blob) });
+            passes.sort((a, b) => a.date.localeCompare(b.date));
+            setTimeLapseFrames([...passes]);
+            setTimeLapseLoadingProgress({ loaded: passes.length, total: passCount });
+          } catch {
+            failures += 1;
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: PASS_RENDER_CONCURRENCY }, renderNext));
+    }
+
+    const renders: Promise<void>[] = [];
+
+    for (
+      let index = 0;
+      index < searchDates.length && found < passCount;
+      index += PASS_SEARCH_BATCH_DAYS
+    ) {
+      const batch = searchDates.slice(index, index + PASS_SEARCH_BATCH_DAYS);
+      const coverages = await Promise.allSettled(
+        batch.map((passDate) => measurePass(requestFor(passDate))),
+      );
+
+      if (!isCurrentTimeLapseRequest(controller)) {
+        return;
+      }
+
+      failures += coverages.filter((result) => result.status === "rejected").length;
+      const passDates = batch
+        .filter((_, day) => {
+          const result = coverages[day];
+          return result.status === "fulfilled" && result.value >= PASS_MIN_COVERAGE;
+        })
+        .slice(0, passCount - found);
+      found += passDates.length;
+      // Render this batch while the next one is being searched.
+      renders.push(renderPasses(passDates));
+    }
+
+    await Promise.all(renders);
+
+    if (!isCurrentTimeLapseRequest(controller)) {
+      return;
+    }
+
+    setTimeLapseLoading(false);
+    setTimeLapseLoadingProgress(null);
+    finishTimeLapseRequest(controller);
+
+    if (passes.length === 0) {
+      setTimeLapseError(
+        failures > 0
+          ? "NASA GIBS imagery is unavailable right now."
+          : `No ${provider.name} passes were found for this view.`,
+      );
+    } else if (passes.length < passCount) {
+      setTimeLapseError(`Only ${passes.length} passes covering this view were found.`);
+    }
+  }
+
   async function loadTimeLapse(dayCount: 7 | 30) {
+    if (provider.isMosaic) {
+      await loadPassTimeLapse(dayCount);
+      return;
+    }
+
     if (!requestBbox) {
       return;
     }
 
     const controller = beginTimeLapseRequest();
-    const frameDates = getRecentIsoDates(date, dayCount);
+    // Whole days only: today's frame would mostly repeat yesterday's.
+    const complete = getLatestCompleteDate();
+    const lastDate = provider.resolveDate(date);
+    const frameDates = getRecentIsoDates(lastDate > complete ? complete : lastDate, dayCount);
     setTimeLapseMode(dayCount);
     setTimeLapseOpen(true);
     setTimeLapseFrames([]);
@@ -485,23 +606,21 @@ export function useTimeLapse({
 
     try {
       const endDate = new Date(`${date}T23:59:59Z`);
-      const selectedScenes: SentinelScene[] = [];
-
-      for (let index = 4; index >= 0; index -= 1) {
-        const windowEndDate = addUtcYears(endDate, -index);
-        const scenes = await fetchSentinelScenesForWindow(
-          requestBbox,
-          variant.id,
-          isoDateFromDate(windowEndDate),
-          SENTINEL_YEAR_SCENE_SEARCH_LIMIT,
-          SENTINEL_FIVE_YEAR_LOOKBACK_DAYS,
-          controller.signal,
-        );
-
-        selectedScenes.push(
-          ...selectEvenlySpacedScenes(scenes, SENTINEL_YEAR_SCENE_SAMPLE_SIZE),
-        );
-      }
+      const yearlyScenes = await Promise.all(
+        [4, 3, 2, 1, 0].map((yearsBack) =>
+          fetchSentinelScenesForWindow(
+            requestBbox,
+            variant.id,
+            isoDateFromDate(addUtcYears(endDate, -yearsBack)),
+            SENTINEL_YEAR_SCENE_SEARCH_LIMIT,
+            SENTINEL_FIVE_YEAR_LOOKBACK_DAYS,
+            controller.signal,
+          ),
+        ),
+      );
+      const selectedScenes = yearlyScenes.flatMap((scenes) =>
+        selectEvenlySpacedScenes(scenes, SENTINEL_YEAR_SCENE_SAMPLE_SIZE),
+      );
 
       await renderSentinelTimeLapseFrames(
         selectedScenes,

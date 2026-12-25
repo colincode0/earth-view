@@ -1,6 +1,6 @@
 ---
 name: earth-view-modal
-description: Work on Earth View's regional modal workspace. Use when editing or debugging ImageryModal, modal pan/zoom/recenter behavior, regional image loading, Sentinel scene display, date/layer controls, imagery info dialog, time-lapse modal, GIF export, Ask View UI plumbing, or modal state restoration.
+description: Work on Earth View's regional modal workspace. Use when editing or debugging ImageryModal, modal pan/zoom/recenter behavior, regional image loading, Sentinel scene display, date/layer controls, imagery info dialog, time-lapse modal, GIF export, or modal state restoration.
 ---
 
 # Earth View Modal
@@ -25,14 +25,13 @@ The modal temporarily changes global app state. On first open, `selectPoint` sto
 
 ## Core Files
 
-- `src/components/Modal/ImageryModal.tsx`: dialog layout, image pane, sidebar, provider metadata, scene list and scene footprint hover, time-lapse buttons, layer/date controls, hidden Ask View gate.
+- `src/components/Modal/ImageryModal.tsx`: dialog layout, image pane, sidebar, provider metadata, scene list and scene footprint hover, time-lapse buttons, layer/date controls.
 - `src/components/Modal/hooks/useRegionalImagery.ts`: bbox math, preview zoom, drag/pan commit, image cache, Sentinel scene lookup, Sentinel scene geometries, fallback bbox behavior.
 - `src/components/Modal/hooks/useTimeLapse.ts`: daily GIBS sequences, Sentinel scene search, Sentinel render concurrency, five-year sampled comparison, time-lapse cache.
 - `src/components/Modal/TimeLapseModal.tsx`: playback UI, frame list, animated GIF export.
-- `src/components/Modal/LayerSwitcher.tsx`: modal provider list, Sentinel-first order via `modalImageryProviders`.
+- `src/components/Modal/LayerSwitcher.tsx`: modal provider list, Sentinel-first order via `getModalImageryProviders`, which leaves Sentinel out when no Copernicus keys are set.
 - `src/components/Modal/DatePicker.tsx`: date bounds.
 - `src/components/Modal/ImageryInfoModal.tsx`: provider metadata display.
-- `src/components/Modal/AskViewModal.tsx`: AI chat UI, currently hidden by `ASK_VIEW_VISIBLE = false`.
 - `src/components/Modal/hooks/imageryModalHelpers.ts`: bbox helpers and Sentinel time-lapse constants.
 
 ## Interaction Rules
@@ -62,16 +61,6 @@ For GIBS providers:
 
 - Images are WMS URL strings, not blobs.
 - Daily time lapses use recent ISO dates and `provider.fetchImage` directly.
-
-## Ask View Caveat
-
-`AskViewModal.tsx` and `/api/ask-view*` exist, but the visible modal UI is disabled by:
-
-```ts
-const ASK_VIEW_VISIBLE = false;
-```
-
-Do not document or assume Ask View as user-facing unless enabling that flag is part of the task.
 
 ## Common Tasks
 

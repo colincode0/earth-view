@@ -26,10 +26,15 @@ Every imagery layer implements `ImageryProvider`:
 - `layerId`: NASA GIBS WMS layer id when globe/WMS-capable.
 - `sentinelVariantId`: Sentinel variant id when backed by Sentinel API.
 - `overlayOnly`: true for GIBS analytic overlays that stack over a base layer.
-- `fixedDate`: optional date override for products whose public archive does not extend to the selected date.
+- `hasPartialDays`: GIBS adds today's passes as they arrive; without it, today resolves to the newest complete day.
+- `gapMaskLayerId`: layer that shows where today's gaps are, when clear water is black in this one.
+- `displayGain`: brightness multiplier for layers GIBS renders very dark.
+- `tiles`: GIBS WMTS matrix set and format, used for fast globe textures. Omit for vector layers.
+- `isMosaic`: true for `GibsMosaicProvider` layers (HLS, OPERA), composed in the browser from several days of passes. Regional only.
+- `resolveDate(date)`: always use this rather than the raw app date.
 - `fetchImage(params)`: returns either a URL string or `Blob`.
 
-`imageryProviders` is the canonical registry. `modalImageryProviders` lists Sentinel providers first, then all other providers.
+`imageryProviders` is the canonical registry. `modalImageryProviders` lists Sentinel providers first, then mosaics, then other base layers.
 
 ## GIBS Layers
 
@@ -44,7 +49,7 @@ For a new GIBS overlay:
 
 1. Add a `GibsProvider` entry.
 2. Set `overlayOnly: true`.
-3. Use `fixedDate` when the product should ignore the user-selected date.
+3. Check that GIBS still publishes the product daily.
 4. Confirm it is excluded from base-layer lists and available in the overlay selector.
 5. Confirm `CameraHotkeys.tsx` still filters overlay candidates with `provider.overlayOnly && provider.layerId`, and that the overlay row shows loading/loaded status after the texture URL changes.
 
@@ -72,8 +77,6 @@ Sentinel providers require server/API credentials and only render regional image
 ## Date And Capture Labels
 
 Default app date comes from `getLatestTrueColorImagery()`, which uses a UTC lag to avoid incomplete current-day VIIRS imagery.
-
-Use `fixedDate` for products pinned to known archive dates, such as Black Marble and some AMSR2 products.
 
 For UI labels:
 

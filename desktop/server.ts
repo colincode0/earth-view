@@ -2,8 +2,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { readConfig, writeConfig, type DesktopConfig } from "./config";
-import { askAboutView, AskViewError, streamAskAboutView } from "../src/server/askView";
-import { fetchSentinelImage, fetchSentinelScenes, SentinelError } from "../src/server/sentinel";
+import {
+  fetchSentinelImage,
+  fetchSentinelScenes,
+  hasSentinelCredentials,
+  SentinelError,
+} from "../src/server/sentinel";
 
 type StartOptions = {
   /** Directory containing the built Vite frontend (the app's `dist/`). */
@@ -41,6 +45,8 @@ function sendJson(res: ServerResponse, status: number, data: unknown) {
   res.end(JSON.stringify(data));
 }
 
+// The server functions validate request bodies themselves.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function parseBody(req: IncomingMessage): Promise<any> {
   const chunks: Uint8Array[] = [];
   for await (const chunk of req) {
@@ -51,9 +57,9 @@ async function parseBody(req: IncomingMessage): Promise<any> {
 }
 
 /**
- * Mirrors the four API routes defined as Vite dev middleware in `vite.config.ts`,
+ * Mirrors the three API routes defined as Vite dev middleware in `vite.config.ts`,
  * plus two desktop-only routes for reading/writing the local key config. The
- * Sentinel and Ask AI handlers call the exact same `src/server/*` functions the
+ * Sentinel handlers call the exact same `src/server/*` functions the
  * web app uses, with `env` sourced from the local config rather than `.env`.
  */
 async function handleApi(
@@ -77,6 +83,12 @@ async function handleApi(
       return;
     }
     sendJson(res, 405, { error: "Use GET or POST for settings." });
+    return;
+  }
+
+  // ---- Sentinel status ------------------------------------------------------
+  if (pathname === "/api/sentinel-status") {
+    sendJson(res, 200, { configured: hasSentinelCredentials(env()) });
     return;
   }
 
@@ -111,54 +123,6 @@ async function handleApi(
     } catch (error) {
       const status = error instanceof SentinelError ? error.status : 500;
       const message = error instanceof Error ? error.message : "Sentinel scene search failed.";
-      sendJson(res, status, { error: message });
-    }
-    return;
-  }
-
-  // ---- Ask AI (streaming) ---------------------------------------------------
-  if (pathname === "/api/ask-view-stream") {
-    if (req.method !== "POST") {
-      sendJson(res, 405, { error: "Use POST for Ask View stream requests." });
-      return;
-    }
-    function writeSse(event: string, data: unknown) {
-      res.write(`event: ${event}\n`);
-      res.write(`data: ${JSON.stringify(data)}\n\n`);
-    }
-    try {
-      const body = await parseBody(req);
-      res.statusCode = 200;
-      res.setHeader("content-type", "text/event-stream; charset=utf-8");
-      res.setHeader("cache-control", "no-cache, no-transform");
-      res.setHeader("connection", "keep-alive");
-      await streamAskAboutView(body, env(), (event) => writeSse(event.type, event));
-      res.end();
-    } catch (error) {
-      const status = error instanceof AskViewError ? error.status : 500;
-      const message = error instanceof Error ? error.message : "Ask View stream failed.";
-      if (!res.headersSent) {
-        sendJson(res, status, { error: message });
-        return;
-      }
-      writeSse("error", { type: "error", error: message });
-      res.end();
-    }
-    return;
-  }
-
-  // ---- Ask AI (non-streaming) -----------------------------------------------
-  if (pathname === "/api/ask-view") {
-    if (req.method !== "POST") {
-      sendJson(res, 405, { error: "Use POST for Ask View requests." });
-      return;
-    }
-    try {
-      const result = await askAboutView(await parseBody(req), env());
-      sendJson(res, 200, result);
-    } catch (error) {
-      const status = error instanceof AskViewError ? error.status : 500;
-      const message = error instanceof Error ? error.message : "Ask View request failed.";
       sendJson(res, status, { error: message });
     }
     return;

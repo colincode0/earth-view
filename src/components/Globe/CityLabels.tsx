@@ -1,6 +1,6 @@
 import { Html } from "@react-three/drei";
-import { useFrame } from "@react-three/fiber";
-import { useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
 import { Vector3 } from "three";
 import { cityLabels } from "@/lib/cities";
 import { latLonToVector } from "@/lib/geo";
@@ -36,8 +36,16 @@ export function CityLabels() {
     [],
   );
 
+  const hidden = modalOpen || atMaxZoom;
+  const invalidate = useThree((state) => state.invalidate);
+
+  // Draw once after the labels return, so each one's visibility is set.
+  useEffect(() => {
+    if (!hidden) invalidate();
+  }, [hidden, invalidate]);
+
   useFrame(({ camera }) => {
-    if (modalOpen || atMaxZoom) {
+    if (hidden) {
       return;
     }
 
@@ -55,11 +63,11 @@ export function CityLabels() {
 
       const isFacingCamera = city.normal.dot(cameraDirectionRef.current) > HORIZON_DOT_THRESHOLD;
       label.style.display =
-        !modalOpen && !atMaxZoom && city.tier <= maxTier && isFacingCamera ? "block" : "none";
+        city.tier <= maxTier && isFacingCamera ? "block" : "none";
     });
   });
 
-  if (modalOpen || atMaxZoom) {
+  if (hidden) {
     return null;
   }
 

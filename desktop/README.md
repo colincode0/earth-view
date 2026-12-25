@@ -6,7 +6,7 @@ This folder packages Earth View as a standalone Windows desktop app (`.exe`) usi
 
 - The web app (`npm run dev` / `npm run build` in the repo root) is untouched.
 - All desktop-only code lives here in `desktop/`.
-- The shared Sentinel and Ask AI logic in `../src/server/*` is reused as-is — no duplication.
+- The shared Sentinel logic in `../src/server/*` is reused as-is — no duplication.
 
 ## How it works
 
@@ -14,13 +14,13 @@ Electron's main process ([`main.ts`](main.ts)) starts a tiny localhost HTTP serv
 ([`server.ts`](server.ts)) that:
 
 1. Serves the built frontend (`dist/`).
-2. Mirrors the four `/api/*` routes from the repo's `vite.config.ts`, calling the same
+2. Mirrors the three `/api/*` routes from the repo's `vite.config.ts`, calling the same
    `../src/server/*` functions.
 3. Reads API keys from a local config file instead of `.env`.
 
 The window loads `http://127.0.0.1:<port>/`, so the frontend's relative `/api/*` fetches work
-unchanged. NASA GIBS imagery works immediately with no keys; users add their own Copernicus /
-OpenAI / Anthropic keys via the **Settings (API keys)** menu item. Keys are saved to
+unchanged. NASA GIBS imagery works immediately with no keys; users add their own Copernicus
+keys via the **Settings (API keys)** menu item. Keys are saved to
 `%APPDATA%/Earth View/config.json` and used live (no restart needed).
 
 ## Build & run locally
@@ -40,7 +40,7 @@ npm install
 npm run dev      # builds the main process and launches the app in dev
 ```
 
-Use the **Settings (API keys)** menu item (or `Ctrl + ,`) to paste keys and test Sentinel / Ask AI.
+Use the **Settings (API keys)** menu item (or `Ctrl + ,`) to paste keys and test Sentinel.
 
 ## Produce the installer (.exe)
 

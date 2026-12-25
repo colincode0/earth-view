@@ -1,177 +1,71 @@
-import { ThreeEvent, useLoader, useThree } from "@react-three/fiber";
-import { Suspense, useEffect, useRef, useState } from "react";
-import { RepeatWrapping, SRGBColorSpace, type Texture, TextureLoader, Vector3 } from "three";
+import { ThreeEvent, useThree } from "@react-three/fiber";
+import { useEffect, useRef, useState } from "react";
+import { type Texture, Vector3 } from "three";
 import { pointToLatLon } from "@/lib/geo";
+import {
+  globeTextureKey,
+  type GlobeTextureSource,
+  retainGlobeTexture,
+} from "@/lib/globeTextures";
 
-type OverlayTexture = { id: string; url: string };
+type OverlayTexture = { id: string; source: GlobeTextureSource };
 
 type EarthProps = {
   imageryVisible: boolean;
-  textureUrl: string;
-  upgradeTextureUrl?: string;
+  previewSource: GlobeTextureSource;
+  fullSource: GlobeTextureSource;
+  displayGain?: number;
   overlayTextures?: OverlayTexture[];
   overlayOpacity?: number;
   onSelect: (lat: number, lon: number) => void;
-  onReady?: (textureUrl: string) => void;
-  onOverlayReady?: (id: string, textureUrl: string) => void;
+  onReady?: (key: string) => void;
+  onError?: (key: string) => void;
+  onOverlayReady?: (id: string, key: string) => void;
 };
 
 type SelectHandlers = {
   onSelect: (lat: number, lon: number) => void;
 };
 
-type CachedGlobeTexture = {
-  texture?: Texture;
-  promise?: Promise<Texture>;
-  refs: number;
-  lastUsed: number;
-};
-
-const MAX_BACKGROUND_GLOBE_TEXTURES = 2;
-const backgroundGlobeTextureCache = new Map<string, CachedGlobeTexture>();
-
-function prepareGlobeTexture(texture: Texture, maxAnisotropy: number) {
-  texture.colorSpace = SRGBColorSpace;
-  texture.wrapS = RepeatWrapping;
-  texture.offset.x = 0.5;
-  texture.anisotropy = maxAnisotropy;
-  texture.needsUpdate = true;
-}
-
-function getBackgroundGlobeTextureEntry(url: string) {
-  let entry = backgroundGlobeTextureCache.get(url);
-
-  if (!entry) {
-    entry = { refs: 0, lastUsed: Date.now() };
-    backgroundGlobeTextureCache.set(url, entry);
-  }
-
-  entry.lastUsed = Date.now();
-  return entry;
-}
-
-function pruneBackgroundGlobeTextureCache() {
-  const evictableEntries = [...backgroundGlobeTextureCache.entries()]
-    .filter(([, entry]) => entry.refs === 0 && entry.texture)
-    .sort(([, a], [, b]) => a.lastUsed - b.lastUsed);
-
-  while (backgroundGlobeTextureCache.size > MAX_BACKGROUND_GLOBE_TEXTURES) {
-    const evictable = evictableEntries.shift();
-
-    if (!evictable) {
-      return;
-    }
-
-    const [url, entry] = evictable;
-    entry.texture?.dispose();
-    backgroundGlobeTextureCache.delete(url);
-  }
-}
-
-function retainBackgroundGlobeTexture(url: string) {
-  const entry = getBackgroundGlobeTextureEntry(url);
-  entry.refs += 1;
-
-  return () => {
-    const retainedEntry = backgroundGlobeTextureCache.get(url);
-
-    if (!retainedEntry) {
-      return;
-    }
-
-    retainedEntry.refs = Math.max(0, retainedEntry.refs - 1);
-    retainedEntry.lastUsed = Date.now();
-    pruneBackgroundGlobeTextureCache();
-  };
-}
-
-function loadBackgroundGlobeTexture(url: string, maxAnisotropy: number) {
-  const entry = getBackgroundGlobeTextureEntry(url);
-
-  if (entry.texture) {
-    prepareGlobeTexture(entry.texture, maxAnisotropy);
-    return Promise.resolve(entry.texture);
-  }
-
-  if (entry.promise) {
-    return entry.promise;
-  }
-
-  const loader = new TextureLoader();
-
-  loader.setCrossOrigin("anonymous");
-  entry.promise = new Promise<Texture>((resolve, reject) => {
-    loader.load(
-      url,
-      (texture) => {
-        prepareGlobeTexture(texture, maxAnisotropy);
-        entry.texture = texture;
-        entry.promise = undefined;
-        entry.lastUsed = Date.now();
-        pruneBackgroundGlobeTextureCache();
-        resolve(texture);
-      },
-      undefined,
-      (error) => {
-        entry.promise = undefined;
-        backgroundGlobeTextureCache.delete(url);
-        reject(error);
-      },
-    );
-  });
-
-  return entry.promise;
-}
-
-function useGlobeTexture(textureUrl: string) {
-  const { gl } = useThree();
-  const texture = useLoader(TextureLoader, textureUrl, (loader) => {
-    loader.setCrossOrigin("anonymous");
-  });
+// Returns null until the texture for this exact source has loaded.
+function useGlobeTexture(
+  source: GlobeTextureSource,
+  enabled: boolean,
+  onError?: (key: string) => void,
+) {
+  const gl = useThree((state) => state.gl);
+  const [loaded, setLoaded] = useState<{ texture: Texture; key: string } | null>(null);
+  const sourceRef = useRef(source);
+  const key = globeTextureKey(source);
+  sourceRef.current = source;
 
   useEffect(() => {
-    prepareGlobeTexture(texture, gl.capabilities.getMaxAnisotropy());
-  }, [gl, texture]);
-
-  return texture;
-}
-
-function useBackgroundGlobeTexture(textureUrl: string | undefined, enabled: boolean) {
-  const { gl } = useThree();
-  const [loadedTexture, setLoadedTexture] = useState<{
-    texture: Texture;
-    url: string;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!textureUrl || !enabled) {
-      setLoadedTexture(null);
+    if (!enabled) {
+      setLoaded(null);
       return;
     }
 
     let cancelled = false;
-    const releaseTexture = retainBackgroundGlobeTexture(textureUrl);
+    const { promise, release } = retainGlobeTexture(sourceRef.current, {
+      maxSize: gl.capabilities.maxTextureSize,
+      anisotropy: gl.capabilities.getMaxAnisotropy(),
+    });
 
-    setLoadedTexture(null);
-    loadBackgroundGlobeTexture(textureUrl, gl.capabilities.getMaxAnisotropy())
+    promise
       .then((texture) => {
-        if (!cancelled) {
-          setLoadedTexture({ texture, url: textureUrl });
-        }
+        if (!cancelled) setLoaded({ texture, key });
       })
       .catch(() => {
-        if (!cancelled) {
-          setLoadedTexture(null);
-        }
+        if (!cancelled) onError?.(key);
       });
 
     return () => {
       cancelled = true;
-      releaseTexture();
+      release();
     };
-  }, [enabled, gl, textureUrl]);
+  }, [enabled, gl, key, onError]);
 
-  return loadedTexture;
+  return enabled && loaded?.key === key ? loaded.texture : null;
 }
 
 function useGlobeClickHandlers({ onSelect }: SelectHandlers) {
@@ -216,27 +110,30 @@ function OverlaySphere({
 
 function OverlayLayer({
   id,
-  textureUrl,
+  source,
   opacity,
   renderOrder,
   onReady,
 }: {
   id: string;
-  textureUrl: string;
+  source: GlobeTextureSource;
   opacity: number;
   renderOrder: number;
-  onReady?: (id: string, textureUrl: string) => void;
+  onReady?: (id: string, key: string) => void;
 }) {
-  const texture = useGlobeTexture(textureUrl);
+  const texture = useGlobeTexture(source, true);
+  const key = globeTextureKey(source);
 
   useEffect(() => {
-    onReady?.(id, textureUrl);
-  }, [id, onReady, texture, textureUrl]);
+    if (texture) onReady?.(id, key);
+  }, [id, key, onReady, texture]);
 
-  return <OverlaySphere texture={texture} opacity={opacity} renderOrder={renderOrder} />;
+  return texture ? (
+    <OverlaySphere texture={texture} opacity={opacity} renderOrder={renderOrder} />
+  ) : null;
 }
 
-export function PlaceholderEarth({ onSelect }: SelectHandlers) {
+function PlaceholderEarth({ onSelect }: SelectHandlers) {
   const { handleClick, handleContextMenu } = useGlobeClickHandlers({ onSelect });
 
   return (
@@ -255,44 +152,69 @@ export function PlaceholderEarth({ onSelect }: SelectHandlers) {
 
 export function Earth({
   imageryVisible,
-  textureUrl,
-  upgradeTextureUrl,
+  previewSource,
+  fullSource,
+  displayGain = 1,
   overlayTextures,
   overlayOpacity = 0.75,
   onSelect,
   onReady,
+  onError,
   onOverlayReady,
 }: EarthProps) {
-  const baseTexture = useGlobeTexture(textureUrl);
-  const upgradeTexture = useBackgroundGlobeTexture(upgradeTextureUrl, imageryVisible);
-  const texture = upgradeTexture?.texture ?? baseTexture;
-  const activeTextureUrl = upgradeTexture?.url ?? textureUrl;
+  const fullKey = globeTextureKey(fullSource);
+  const [readyFullKey, setReadyFullKey] = useState<string | null>(null);
+  // The preview is dropped once the full texture has replaced it.
+  const previewTexture = useGlobeTexture(previewSource, readyFullKey !== fullKey, onError);
+  const [previewSeenFor, setPreviewSeenFor] = useState<string | null>(null);
+  // Starts after the preview, so the first image isn't competing for bandwidth.
+  const fullTexture = useGlobeTexture(
+    fullSource,
+    imageryVisible && previewSeenFor === fullKey,
+  );
+  const texture = fullTexture ?? previewTexture;
+  const activeKey = fullTexture ? fullKey : globeTextureKey(previewSource);
   const { handleClick, handleContextMenu } = useGlobeClickHandlers({ onSelect });
 
   useEffect(() => {
-    onReady?.(activeTextureUrl);
-  }, [activeTextureUrl, onReady, texture]);
+    if (previewTexture) setPreviewSeenFor(fullKey);
+  }, [fullKey, previewTexture]);
+
+  useEffect(() => {
+    setReadyFullKey(fullTexture ? fullKey : null);
+  }, [fullKey, fullTexture]);
+
+  useEffect(() => {
+    if (texture) onReady?.(activeKey);
+  }, [activeKey, onReady, texture]);
 
   return (
     <group>
-      <mesh onClick={handleClick} onContextMenu={handleContextMenu}>
-        <sphereGeometry args={[1, 128, 128]} />
-        {imageryVisible ? (
-          <meshBasicMaterial key="imagery" map={texture} />
-        ) : (
-          <meshBasicMaterial key="hidden-imagery" colorWrite={false} depthWrite />
-        )}
-      </mesh>
+      {texture || !imageryVisible ? (
+        <mesh onClick={handleClick} onContextMenu={handleContextMenu}>
+          <sphereGeometry args={[1, 128, 128]} />
+          {imageryVisible ? (
+            <meshBasicMaterial
+              key="imagery"
+              map={texture}
+              color={[displayGain, displayGain, displayGain]}
+            />
+          ) : (
+            <meshBasicMaterial key="hidden-imagery" colorWrite={false} depthWrite />
+          )}
+        </mesh>
+      ) : (
+        <PlaceholderEarth onSelect={onSelect} />
+      )}
       {overlayTextures?.map((overlay, index) => (
-        <Suspense key={overlay.id} fallback={null}>
-          <OverlayLayer
-            id={overlay.id}
-            textureUrl={overlay.url}
-            opacity={overlayOpacity}
-            renderOrder={index + 1}
-            onReady={onOverlayReady}
-          />
-        </Suspense>
+        <OverlayLayer
+          key={overlay.id}
+          id={overlay.id}
+          source={overlay.source}
+          opacity={overlayOpacity}
+          renderOrder={index + 1}
+          onReady={onOverlayReady}
+        />
       ))}
     </group>
   );

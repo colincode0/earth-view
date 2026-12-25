@@ -10,15 +10,11 @@ import path from "node:path";
 export type DesktopConfig = {
   COPERNICUS_CLIENT_ID?: string;
   COPERNICUS_CLIENT_SECRET?: string;
-  OPENAI_API_KEY?: string;
-  ANTHROPIC_API_KEY?: string;
 };
 
 const KEYS = [
   "COPERNICUS_CLIENT_ID",
   "COPERNICUS_CLIENT_SECRET",
-  "OPENAI_API_KEY",
-  "ANTHROPIC_API_KEY",
 ] as const;
 
 export function readConfig(configPath: string): DesktopConfig {
