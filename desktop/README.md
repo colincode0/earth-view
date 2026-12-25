@@ -42,10 +42,10 @@ npm run dev      # builds the main process and launches the app in dev
 
 Use the **Settings (API keys)** menu item (or `Ctrl + ,`) to paste keys and test Sentinel.
 
-## Produce the installer (.exe)
+## Produce the installer and portable app (.exe)
 
-`npm run dist` builds the frontend, bundles the Electron main, and packages the
-installer in one step (no need to run the root build separately):
+`npm run dist` builds the frontend, bundles the Electron main, and packages both
+Windows versions in one step (no need to run the root build separately):
 
 ```powershell
 cd desktop
@@ -53,19 +53,27 @@ npm install
 npm run dist
 ```
 
-The installer is written to `desktop/release/Earth-View-Setup.exe`.
+Both are written to `desktop/release/`:
+
+- `Earth-View-Setup.exe`: the installer.
+- `Earth-View-Portable.exe`: a single file that runs without installing. It unpacks to a temporary
+  folder each time it starts, so it opens more slowly.
+
+Both keep settings in `%APPDATA%/Earth View/`, so they share saved keys, and keys do not travel with
+the portable file.
 
 ## Distributing the download
 
-Attach `Earth-View-Setup.exe` to a [GitHub Release](https://docs.github.com/en/repositories/releasing-projects-on-github),
-then link it from the repo README. Because the filename is version-less, the
-"latest release" asset URL is permanent:
+Attach both files to a [GitHub Release](https://docs.github.com/en/repositories/releasing-projects-on-github),
+then link them from the repo README. Because the filenames are version-less, the
+"latest release" asset URLs are permanent:
 
 ```
 https://github.com/colincode0/earth-view/releases/latest/download/Earth-View-Setup.exe
+https://github.com/colincode0/earth-view/releases/latest/download/Earth-View-Portable.exe
 ```
 
-> Note: the installer is unsigned, so Windows SmartScreen will show a "Windows protected your PC"
+> Note: both files are unsigned, so Windows SmartScreen will show a "Windows protected your PC"
 > prompt on first run (users click **More info → Run anyway**). Code signing removes this and can be
 > added later.
 
@@ -74,4 +82,4 @@ https://github.com/colincode0/earth-view/releases/latest/download/Earth-View-Set
 - No production npm dependencies ship in the app — `main.cjs` is fully bundled by esbuild, so the
   packaged size stays modest.
 - To automate builds, a GitHub Actions workflow can run `npm run build` (root) + `npm run dist`
-  (here) on a version tag and upload the `.exe` to the release.
+  (here) on a version tag and upload both `.exe` files to the release.

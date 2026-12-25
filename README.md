@@ -12,7 +12,9 @@ Not a developer? Grab the desktop app — no setup required:
 
 **[⬇ Download Earth View for Windows](https://github.com/colincode0/earth-view/releases/latest/download/Earth-View-Setup.exe)**
 
-Run the installer (on first launch Windows may show a SmartScreen warning — click **More info → Run anyway**). The NASA globe works right away. To unlock Sentinel imagery, add your own free [Copernicus](https://shapps.dataspace.copernicus.eu/dashboard/) keys in the app's **Settings** window. Build details: [desktop/README.md](desktop/README.md).
+Prefer not to install anything? Use the [portable version](https://github.com/colincode0/earth-view/releases/latest/download/Earth-View-Portable.exe), a single file you can run from any folder.
+
+Run the file you downloaded (on first launch Windows may show a SmartScreen warning — click **More info → Run anyway**). The NASA globe works right away. To unlock Sentinel imagery, add your own free [Copernicus](https://shapps.dataspace.copernicus.eu/dashboard/) keys in the app's **Settings** window. Build details: [desktop/README.md](desktop/README.md).
 
 This README is focused on getting a new copy running from scratch. For deeper architecture notes and feature details, see [README-extended.md](README-extended.md).
 
@@ -166,10 +168,11 @@ For a hosted deployment:
 1. Install dependencies with `npm install`.
 2. Build with `npm run build`.
 3. Serve the generated `dist/` directory.
-4. Configure the same environment variables on the host for Sentinel imagery.
-5. Make sure the host supports the API routes in `api/` or adapt them to your server/runtime.
+4. Leave the Copernicus credentials unset on a public site. Everything else works without them, and the Sentinel layers stay hidden.
 
-NASA GIBS-only functionality does not require server-side credentials, but Sentinel does.
+> **Do not add Copernicus credentials to a public deployment.** The Sentinel API routes have no login or rate limit, so anyone who can reach the site could use up your Copernicus quota. Only add them on a private site that sits behind your own access control. Running locally is fine: the dev server only accepts connections from your own computer.
+
+To use Sentinel on a private site, set the same environment variables on the host and make sure it supports the API routes in `api/`, or adapt them to your server/runtime.
 
 ## Troubleshooting
 
