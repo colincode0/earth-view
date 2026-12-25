@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getRecentIsoDates } from "@/lib/dates";
+import { getLatestCompleteDate, getRecentIsoDates } from "@/lib/dates";
 import { clamp } from "@/lib/geo";
 import { getSentinelVariant } from "@/lib/sentinelVariants";
 import type { BoundingBox, ImageryProvider } from "@/types/imagery";
@@ -290,7 +290,10 @@ export function useTimeLapse({
     }
 
     const controller = beginTimeLapseRequest();
-    const frameDates = getRecentIsoDates(provider.resolveDate(date), dayCount);
+    // Whole days only: today's frame would mostly repeat yesterday's.
+    const complete = getLatestCompleteDate();
+    const lastDate = provider.resolveDate(date);
+    const frameDates = getRecentIsoDates(lastDate > complete ? complete : lastDate, dayCount);
     setTimeLapseMode(dayCount);
     setTimeLapseOpen(true);
     setTimeLapseFrames([]);

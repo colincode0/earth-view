@@ -1,3 +1,5 @@
+import { getLatestCompleteDate } from "@/lib/dates";
+import { composeDays, daysToCompose } from "@/lib/partialDay";
 import type { BoundingBox, GibsTiles, ImageryProvider, ImageryRequest } from "@/types/imagery";
 
 const GIBS_TILE_URL = "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best";
@@ -14,10 +16,10 @@ type GibsLayerConfig = {
   bestFor: string;
   caveat: string;
   overlayOnly?: boolean;
-  fixedDate?: string;
-  endDate?: string;
   displayGain?: number;
   tiles?: GibsTiles;
+  hasPartialDays?: boolean;
+  gapMaskLayerId?: string;
 };
 
 function bboxParam(bbox: BoundingBox) {
@@ -83,15 +85,35 @@ export function buildGlobalGibsTextureUrl(
   );
 }
 
-// Adds the image onto itself, which works in browsers without canvas filters.
-async function brightenImage(url: string, gain: number, signal?: AbortSignal) {
+async function fetchBitmap(url: string, signal?: AbortSignal) {
   const response = await fetch(url, { signal });
 
+  // GIBS reports errors as XML, sometimes with a 200 status.
   if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) {
     throw new Error("NASA GIBS imagery is unavailable right now.");
   }
 
-  const bitmap = await createImageBitmap(await response.blob());
+  return createImageBitmap(await response.blob());
+}
+
+/** A view of a daily layer, with today's gaps filled in by the days before. */
+export function fetchGapFreeView(
+  layerId: string,
+  params: ImageryRequest,
+  gapMaskLayerId?: string,
+) {
+  const fetchDay = (id: string) => (date: string) =>
+    fetchBitmap(buildGibsWmsUrl(id, { ...params, date }), params.signal);
+
+  return composeDays(daysToCompose(params.date), params, fetchDay(layerId), {
+    signal: params.signal,
+    fetchGapMask: gapMaskLayerId ? fetchDay(gapMaskLayerId) : undefined,
+  });
+}
+
+// Adds the image onto itself, which works in browsers without canvas filters.
+async function brightenImage(url: string, gain: number, signal?: AbortSignal) {
+  const bitmap = await fetchBitmap(url, signal);
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
@@ -118,6 +140,17 @@ async function brightenImage(url: string, gain: number, signal?: AbortSignal) {
   });
 }
 
+/** For opaque canvases only: JPEG has no transparency. */
+export function canvasToJpeg(canvas: HTMLCanvasElement) {
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("Could not compose the imagery."))),
+      "image/jpeg",
+      0.95,
+    );
+  });
+}
+
 export class GibsProvider implements ImageryProvider {
   id: string;
   layerId: string;
@@ -132,10 +165,10 @@ export class GibsProvider implements ImageryProvider {
   loadingMessage?: string;
   sentinelVariantId?: string;
   overlayOnly: boolean;
-  fixedDate?: string;
-  endDate?: string;
   displayGain?: number;
   tiles?: GibsTiles;
+  hasPartialDays: boolean;
+  gapMaskLayerId?: string;
 
   constructor(config: GibsLayerConfig) {
     this.id = config.id;
@@ -148,24 +181,29 @@ export class GibsProvider implements ImageryProvider {
     this.bestFor = config.bestFor;
     this.caveat = config.caveat;
     this.overlayOnly = config.overlayOnly ?? false;
-    this.fixedDate = config.fixedDate;
-    this.endDate = config.endDate;
     this.displayGain = config.displayGain;
     this.tiles = config.tiles;
+    this.hasPartialDays = config.hasPartialDays ?? false;
+    this.gapMaskLayerId = config.gapMaskLayerId;
   }
 
   resolveDate(date: string) {
-    if (this.fixedDate) {
-      return this.fixedDate;
-    }
-
-    return this.endDate && date > this.endDate ? this.endDate : date;
+    const complete = getLatestCompleteDate();
+    return !this.hasPartialDays && date > complete ? complete : date;
   }
 
   async fetchImage(params: ImageryRequest) {
+    const date = this.resolveDate(params.date);
+
+    if (daysToCompose(date).length > 1) {
+      return canvasToJpeg(
+        await fetchGapFreeView(this.layerId, { ...params, date }, this.gapMaskLayerId),
+      );
+    }
+
     const url = buildGibsWmsUrl(
       this.layerId,
-      { ...params, date: this.resolveDate(params.date) },
+      { ...params, date },
       // Brightening would also amplify JPEG artifacts.
       { lossless: this.displayGain !== undefined },
     );

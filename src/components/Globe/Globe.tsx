@@ -421,6 +421,7 @@ export function Globe() {
     layerId: globeProvider.layerId ?? "",
     date: baseDate,
     tiles: globeProvider.tiles,
+    gapMaskLayerId: globeProvider.gapMaskLayerId,
     detail: "preview",
   };
   const fullSource: GlobeTextureSource = { ...previewSource, detail: "full" };

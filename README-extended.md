@@ -11,7 +11,7 @@ The usual flow is: explore on the globe, zoom into the detailed globe pass, then
 
 - Interactive Three.js Earth with NASA GIBS WMS imagery wrapped onto a sphere and cursor-anchored wheel zoom.
 - Daily MODIS and VIIRS true-color and false-color base layers.
-- Stacked NASA GIBS analytic overlays for aerosols, cloud-top temperature, precipitable water, sea surface temperature, chlorophyll, snow, sea ice, and active fires.
+- Stacked NASA GIBS analytic overlays for aerosols, cloud-top temperature, sea surface temperature, chlorophyll, snow, and active fires.
 - Toggleable country borders, admin-1 boundaries, graticule lines, and tiered city labels.
 - Optional activity overlays for recent USGS earthquakes and open NASA EONET volcano and severe-storm events.
 - Max-zoom detailed globe pass with a regional 2D raster, aligned GIBS overlay images, boundary overlay, cursor-anchored in-pass zoom, and globe-backdrop visual sync.
@@ -93,10 +93,6 @@ Base-capable GIBS providers:
 - VIIRS NOAA-20 SWIR false color
 - VIIRS NOAA-21 cloud/snow false color
 - NOAA-20 nightly city lights, brightened for display with `displayGain`
-- VIIRS Black Marble night lights (2016 composite)
-- Archives: MODIS Terra true color (through 2026-11-30) and VIIRS SNPP true color, SWIR, and cloud/snow (through 2026-11-01)
-
-Terra stopped collecting on December 1, 2026 and Suomi NPP stopped delivering data on November 2, 2026. Their layers set `endDate`, so later dates show the last full day.
 
 Regional 30 m providers, no credentials needed:
 
@@ -109,19 +105,22 @@ Overlay-only GIBS providers:
 
 - MODIS aerosol optical depth
 - MODIS cloud top temperature
-- AMSR2 precipitable water
 - GHRSST sea surface temperature
 - MODIS chlorophyll-a
 - VIIRS snow cover
-- AMSR2 sea ice concentration
 - VIIRS active fires
 - MODIS active fires
 
 The app defaults to the latest likely complete VIIRS NOAA-20 true-color day. `src/lib/dates.ts` applies a small UTC lag so the app avoids requesting incomplete current-day true-color imagery.
 
-The globe first stitches a 5120-pixel-wide base texture from 50 ready-made GIBS WMTS tiles, then upgrades to an 8192-pixel-wide texture from 200 tiles (`src/lib/globeTextures.ts`). This is much faster than WMS, which renders a world map on request; WMS remains the fallback and serves layers without image tiles, such as active fires. Analytic overlays on the 3D globe use transparent global GIBS textures; the max-zoom detailed pass requests separate regional overlay images for the current detail view.
+The switch in the header changes this:
 
-Some products are pinned with `fixedDate` in `src/providers/registry.ts` when the public GIBS archive does not currently extend to today.
+- **Full day** (default) shows the newest day with the whole globe covered.
+- **Latest** shows today (UTC). The daily true-color and false-color layers draw today's passes over the day before, because GIBS leaves areas not yet covered black (`src/lib/partialDay.ts`). HLS, OPERA and Sentinel include today's passes in their search. Overlays and city lights have no partial days, so they don't change.
+
+An open tab moves on to the next day by itself. Today's new passes load on a page reload.
+
+The globe first stitches a 5120-pixel-wide base texture from 50 ready-made GIBS WMTS tiles, then upgrades to an 8192-pixel-wide texture from 200 tiles (`src/lib/globeTextures.ts`). This is much faster than WMS, which renders a world map on request; WMS remains the fallback and serves layers without image tiles, such as active fires. Analytic overlays on the 3D globe use transparent global GIBS textures; the max-zoom detailed pass requests separate regional overlay images for the current detail view.
 
 ### Copernicus Sentinel
 
@@ -327,7 +326,7 @@ For a NASA GIBS WMS base layer:
 2. Set `layerId`, display metadata, satellite, category, nominal resolution, summary, best-use note, and caveat.
 3. Leave `overlayOnly` unset so the layer can appear as base imagery.
    Set `tiles` to the matrix set and format listed for the layer in the GIBS WMTS capabilities, or leave it out to load through WMS.
-4. Set `endDate` if the satellite has stopped collecting.
+4. Set `hasPartialDays` if GIBS adds today's passes as they arrive, and `gapMaskLayerId` if clear water is black in that layer.
 
 For a high-resolution GIBS layer with narrow daily coverage, add a `GibsMosaicProvider` entry instead.
 
@@ -335,7 +334,6 @@ For a NASA GIBS overlay:
 
 1. Add a `GibsProvider` entry in `src/providers/registry.ts`.
 2. Set `overlayOnly: true`.
-3. Use `fixedDate` if the product has a known archive end date that should override the selected app date.
 
 For a Sentinel layer:
 

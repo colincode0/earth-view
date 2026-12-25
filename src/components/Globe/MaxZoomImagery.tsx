@@ -623,16 +623,28 @@ export function MaxZoomImagery() {
       closeUpView.latSpan * SURROUNDINGS_VIEW_SPANS,
       closeUpView.lonSpan * SURROUNDINGS_VIEW_SPANS,
     );
-    const url = buildGibsWmsUrl(source.layerId ?? "", {
-      bbox: nextBbox,
-      date: source.resolveDate(date),
-      width: SURROUNDINGS_WIDTH,
-      height: Math.max(1, Math.round(SURROUNDINGS_WIDTH / aspect)),
-    });
+    const abortController = new AbortController();
 
-    preloadImage(url)
-      .then(() => {
-        if (!cancelled) setSurroundings({ url, bbox: nextBbox, date });
+    source
+      .fetchImage({
+        bbox: nextBbox,
+        date,
+        width: SURROUNDINGS_WIDTH,
+        height: Math.max(1, Math.round(SURROUNDINGS_WIDTH / aspect)),
+        signal: abortController.signal,
+      })
+      .then(async (result) => {
+        if (cancelled) return;
+        const url = createImageUrl(result);
+        await preloadImage(url);
+
+        if (cancelled) {
+          revokeImageUrl(url);
+          return;
+        }
+
+        revokeImageUrl(surroundings?.url);
+        setSurroundings({ url, bbox: nextBbox, date });
       })
       .catch(() => {
         // The globe texture still shows behind the close-up.
@@ -640,8 +652,9 @@ export function MaxZoomImagery() {
 
     return () => {
       cancelled = true;
+      abortController.abort();
     };
-  }, [aspect, closeUpView, date, surroundings]);
+  }, [aspect, closeUpView, createImageUrl, date, revokeImageUrl, surroundings]);
 
   useEffect(() => {
     const urls = objectUrlsRef.current;

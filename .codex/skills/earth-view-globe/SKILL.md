@@ -40,6 +40,7 @@ The globe does not render Sentinel as a true sphere texture. If the active provi
 `useAppStore` is the contract between the globe and the rest of the app.
 
 - `globeView`: current center lat/lon, spans, camera distance, and `atMaxZoom`.
+- `imageryMode` / `date`: the header switch. "Full day" uses the newest complete day; "Latest" sets `date` to today (UTC). Layers with `hasPartialDays` then draw today's passes over the day before (`src/lib/partialDay.ts`), HLS/OPERA/Sentinel search from today, and every other layer stays on the newest complete day through `resolveDate`.
 - `layerId`: active imagery provider.
 - `overlayLayerIds`: ordered GIBS overlay stack.
 - `overlayLoadStatuses`: per-overlay loading/loaded status keyed by provider id and texture URL.

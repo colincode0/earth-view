@@ -55,9 +55,6 @@ export interface ImageryProvider {
   loadingMessage?: string;
   sentinelVariantId?: string;
   overlayOnly?: boolean;
-  fixedDate?: string;
-  // Last complete day for a satellite that has stopped collecting.
-  endDate?: string;
   // Brightness multiplier for layers GIBS renders very dark.
   displayGain?: number;
   // Composed in the browser from several days of narrow passes.
@@ -66,6 +63,10 @@ export interface ImageryProvider {
   minLonSpan?: number;
   gapFillName?: string;
   tiles?: GibsTiles;
+  // GIBS adds today's passes as they arrive, leaving the rest black.
+  hasPartialDays?: boolean;
+  // Shows where today's gaps are, for layers in which clear water is black too.
+  gapMaskLayerId?: string;
   resolveDate(date: string): string;
   fetchImage(params: ImageryRequest): Promise<string | Blob>;
   // Share of the view one day's pass covers, 0-1, from a tiny preview.

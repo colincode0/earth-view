@@ -25,6 +25,10 @@ function parseIsoDate(value: string) {
   return new Date(`${value}T00:00:00Z`);
 }
 
+export function daysBefore(date: string, days: number) {
+  return toIsoDate(addDays(parseIsoDate(date), -days));
+}
+
 export function getRecentIsoDates(endDate: string, count: number) {
   const end = parseIsoDate(endDate);
 
@@ -48,6 +52,17 @@ export function getLatestTrueColorImagery(now = new Date()) {
   };
 }
 
+/** Newest day the satellites have finished covering the whole globe. */
+export function getLatestCompleteDate() {
+  return getLatestTrueColorImagery().date;
+}
+
+export type ImageryMode = "full-day" | "latest";
+
+export function getDateForMode(mode: ImageryMode) {
+  return mode === "latest" ? toIsoDate(new Date()) : getLatestCompleteDate();
+}
+
 export function formatLongDate(value: string) {
   return LONG_DATE_FORMATTER.format(new Date(`${value}T00:00:00Z`));
 }
@@ -56,4 +71,5 @@ export function formatImageryDateTime(value: string) {
   return `${formatLongDate(value)} · exact time unavailable`;
 }
 
-export const MODIS_TERRA_START = "2000-02-24";
+// Start of MODIS Aqua, the oldest daily layer.
+export const EARLIEST_IMAGERY_DATE = "2002-07-04";

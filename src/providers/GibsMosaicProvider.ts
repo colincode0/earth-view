@@ -1,4 +1,5 @@
-import { buildGibsWmsUrl } from "@/providers/GibsProvider";
+import { buildGibsWmsUrl, canvasToJpeg, fetchGapFreeView } from "@/providers/GibsProvider";
+import { daysBefore } from "@/lib/dates";
 import { renderTiles } from "@/lib/gibsTiles";
 import type { GibsTiles, ImageryProvider, ImageryRequest } from "@/types/imagery";
 
@@ -10,7 +11,6 @@ const COMPLETE_COVERAGE = 0.995;
 const MIN_NEW_CELLS = 4;
 // The newest day may be published later, so ask again after a while.
 const UNPUBLISHED_TTL_MS = 10 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 type GibsMosaicConfig = {
   id: string;
@@ -28,12 +28,6 @@ type GibsMosaicConfig = {
   caveat: string;
   loadingMessage?: string;
 };
-
-function daysBefore(date: string, days: number) {
-  return new Date(new Date(`${date}T00:00:00Z`).getTime() - days * DAY_MS)
-    .toISOString()
-    .slice(0, 10);
-}
 
 async function fetchBitmap(url: string, signal?: AbortSignal) {
   const response = await fetch(url, { signal });
@@ -73,17 +67,6 @@ function readFootprint(source: HTMLCanvasElement | ImageBitmap) {
 
 function footprintCoverage(footprint: boolean[]) {
   return footprint.filter(Boolean).length / footprint.length;
-}
-
-// The canvas is always opaque by now, so JPEG loses no transparency.
-function canvasToBlob(canvas: HTMLCanvasElement) {
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("Could not compose the imagery."))),
-      "image/jpeg",
-      0.95,
-    );
-  });
 }
 
 /**
@@ -132,7 +115,7 @@ export class GibsMosaicProvider implements ImageryProvider {
     const { canvas, context } = createCanvas(params.width, params.height);
     const gapFill = this.config.gapFill;
     const gapFillRequest = gapFill
-      ? fetchBitmap(buildGibsWmsUrl(gapFill.layerId, params), params.signal).catch(() => null)
+      ? fetchGapFreeView(gapFill.layerId, params).catch(() => null)
       : Promise.resolve(null);
     const dates = await this.findPasses(params);
     params.signal?.throwIfAborted();
@@ -163,7 +146,6 @@ export class GibsMosaicProvider implements ImageryProvider {
 
     if (background) {
       context.drawImage(background, 0, 0, params.width, params.height);
-      background.close();
     }
 
     context.fillStyle = "#000";
@@ -174,7 +156,7 @@ export class GibsMosaicProvider implements ImageryProvider {
       gapFilled: background !== null,
     });
 
-    return canvasToBlob(canvas);
+    return canvasToJpeg(canvas);
   }
 
   async measurePass(params: ImageryRequest) {
@@ -189,7 +171,7 @@ export class GibsMosaicProvider implements ImageryProvider {
     context.fillRect(0, 0, params.width, params.height);
     context.drawImage(pass, 0, 0, params.width, params.height);
 
-    return canvasToBlob(canvas);
+    return canvasToJpeg(canvas);
   }
 
   // Dates that each add something to the view, newest first.

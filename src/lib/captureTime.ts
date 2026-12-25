@@ -1,5 +1,8 @@
 import type { MosaicInfo } from "@/types/imagery";
-import { formatLongDate } from "./dates";
+import { daysBefore, formatLongDate } from "./dates";
+
+// How long after a pass GIBS usually has it. About 2 to 2.5 hours, plus margin.
+const PUBLISH_DELAY_MS = 3 * 60 * 60 * 1000;
 
 type CaptureTiming = {
   localSolarMinutes: number;
@@ -7,16 +10,9 @@ type CaptureTiming = {
 };
 
 const GIBS_CAPTURE_TIMING: Record<string, CaptureTiming> = {
-  "modis-terra": {
-    localSolarMinutes: 10 * 60 + 15,
-    note: "Terra orbit drift",
-  },
   "modis-aqua": {
     localSolarMinutes: 13 * 60 + 30,
     note: "Aqua afternoon orbit",
-  },
-  "viirs-snpp": {
-    localSolarMinutes: 13 * 60 + 30,
   },
   "viirs-noaa20": {
     localSolarMinutes: 13 * 60 + 25,
@@ -34,18 +30,8 @@ const GIBS_CAPTURE_TIMING: Record<string, CaptureTiming> = {
   "viirs-snow-cover": {
     localSolarMinutes: 13 * 60 + 25,
   },
-  "viirs-snpp-swir": {
-    localSolarMinutes: 13 * 60 + 30,
-  },
-  "viirs-snpp-cloud-snow": {
-    localSolarMinutes: 13 * 60 + 30,
-  },
   "viirs-noaa20-swir": {
     localSolarMinutes: 13 * 60 + 25,
-  },
-  "viirs-black-marble": {
-    localSolarMinutes: 1 * 60 + 30,
-    note: "annual nighttime composite",
   },
   "modis-aod": {
     localSolarMinutes: 12 * 60,
@@ -54,20 +40,12 @@ const GIBS_CAPTURE_TIMING: Record<string, CaptureTiming> = {
   "modis-cloud-top-temp": {
     localSolarMinutes: 13 * 60 + 30,
   },
-  "amsr2-precipitable-water": {
-    localSolarMinutes: 13 * 60 + 30,
-    note: "AMSR2 ascending pass",
-  },
   "ghrsst-sst": {
     localSolarMinutes: 12 * 60,
     note: "daily L4 composite",
   },
   "modis-chlorophyll": {
     localSolarMinutes: 13 * 60 + 30,
-  },
-  "amsr2-sea-ice": {
-    localSolarMinutes: 13 * 60 + 30,
-    note: "AMSR2 daily product",
   },
   "viirs-noaa20-fires": {
     localSolarMinutes: 13 * 60 + 25,
@@ -149,8 +127,13 @@ function formatEstimatedCaptureTime(date: string, timing: CaptureTiming, lon?: n
     return `${formatLongDate(date)} · est. ${localSolar} local solar${note}`;
   }
 
-  return `${formatLongDate(date)} · est. ${formatBrowserLocalTime(
-    new Date(estimatedUtcDate(date, lon, timing.localSolarMinutes)),
+  // Today's pass may not be here yet, and then the day before is what's shown.
+  const isPublished =
+    estimatedUtcDate(date, lon, timing.localSolarMinutes) + PUBLISH_DELAY_MS <= Date.now();
+  const shownDate = isPublished ? date : daysBefore(date, 1);
+
+  return `${formatLongDate(shownDate)} · est. ${formatBrowserLocalTime(
+    new Date(estimatedUtcDate(shownDate, lon, timing.localSolarMinutes)),
   )} (${localSolar} local solar)${note}`;
 }
 

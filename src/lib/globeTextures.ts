@@ -1,11 +1,13 @@
 import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from "three";
 import { buildGibsTileUrl, buildGlobalGibsTextureUrl } from "@/providers/GibsProvider";
+import { composeDays, daysToCompose } from "@/lib/partialDay";
 import type { GibsTiles } from "@/types/imagery";
 
 export type GlobeTextureSource = {
   layerId: string;
   date: string;
   tiles?: GibsTiles;
+  gapMaskLayerId?: string;
   detail: "preview" | "full";
   transparent?: boolean;
 };
@@ -82,22 +84,42 @@ async function loadFromTiles(
     column: index % columns,
     row: Math.floor(index / columns),
   }));
+  const dates = daysToCompose(source.date);
   let next = 0;
+
+  async function fetchDayTile(layerId: string, date: string, row: number, column: number) {
+    const url = buildGibsTileUrl(layerId, date, tiles, zoom, row, column);
+
+    return fetchBitmap(url, signal).catch(() => {
+      signal.throwIfAborted();
+      return fetchBitmap(url, signal);
+    });
+  }
 
   async function drawTiles() {
     while (next < queue.length) {
       const { column, row } = queue[next];
       next += 1;
-      const url = buildGibsTileUrl(source.layerId, source.date, tiles, zoom, row, column);
-      const bitmap = await fetchBitmap(url, signal).catch(() => {
-        signal.throwIfAborted();
-        return fetchBitmap(url, signal);
-      });
+      const maskLayerId = source.gapMaskLayerId;
+      const image =
+        dates.length > 1
+          ? await composeDays(
+              dates,
+              { width: TILE_SIZE, height: TILE_SIZE },
+              (date) => fetchDayTile(source.layerId, date, row, column),
+              {
+                signal,
+                fetchGapMask: maskLayerId
+                  ? (date) => fetchDayTile(maskLayerId, date, row, column)
+                  : undefined,
+              },
+            )
+          : await fetchDayTile(source.layerId, source.date, row, column);
       signal.throwIfAborted();
       const x = edge(column);
       const y = edge(row);
-      context.drawImage(bitmap, x, y, edge(column + 1) - x, edge(row + 1) - y);
-      bitmap.close();
+      context.drawImage(image, x, y, edge(column + 1) - x, edge(row + 1) - y);
+      if (image instanceof ImageBitmap) image.close();
     }
   }
 
@@ -107,18 +129,21 @@ async function loadFromTiles(
 
 async function loadFromWms(source: GlobeTextureSource, maxSize: number, signal: AbortSignal) {
   const width = Math.min(WMS_WIDTHS[source.detail], maxSize);
-  const bitmap = await fetchBitmap(
-    buildGlobalGibsTextureUrl(source.layerId, source.date, {
-      transparent: source.transparent,
-      width,
-    }),
-    signal,
+  const fetchDay = (layerId: string) => (date: string) =>
+    fetchBitmap(
+      buildGlobalGibsTextureUrl(layerId, date, { transparent: source.transparent, width }),
+      signal,
+    );
+
+  return composeDays(
+    daysToCompose(source.date),
+    { width, height: width / 2 },
+    fetchDay(source.layerId),
+    {
+      signal,
+      fetchGapMask: source.gapMaskLayerId ? fetchDay(source.gapMaskLayerId) : undefined,
+    },
   );
-  signal.throwIfAborted();
-  const { canvas, context } = createCanvas(width, !source.transparent);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas;
 }
 
 async function loadTexture(
