@@ -301,5 +301,3 @@ For a Sentinel layer:
 ## Deployment Notes
 
 The app is a Vite SPA with serverless-style Sentinel endpoints. Deployment environments must provide Copernicus credentials if Sentinel rendering should work.
-
-`NOTES.md` contains short working notes and possible follow-up tasks. It is not required for running the app, but it is useful project context.

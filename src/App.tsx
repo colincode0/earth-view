@@ -99,12 +99,21 @@ export default function App() {
 
   // Without Copernicus keys, Sentinel layers are hidden and close-ups open on HLS.
   useEffect(() => {
-    fetch("/api/sentinel-status")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body: { configured?: boolean } | null) =>
-        setSentinelConfigured(body?.configured === true),
-      )
-      .catch(() => setSentinelConfigured(false));
+    function checkKeys() {
+      fetch("/api/sentinel-status")
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body: { configured?: boolean } | null) => {
+          if (body) {
+            setSentinelConfigured(body.configured === true);
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    checkKeys();
+    // The desktop app can save keys in its settings window while this one is open.
+    window.addEventListener("focus", checkKeys);
+    return () => window.removeEventListener("focus", checkKeys);
   }, [setSentinelConfigured]);
 
   return (
