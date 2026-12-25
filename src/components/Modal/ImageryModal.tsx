@@ -7,6 +7,7 @@ import {
   Satellite,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -191,7 +192,22 @@ export function ImageryModal() {
     setImageryZoomDegrees,
     setRegionalView,
     recenterPoint,
-  } = useAppStore();
+  } = useAppStore(
+    // Only what the modal uses, so panning the globe doesn't re-render it.
+    useShallow((state) => ({
+      selectedPoint: state.selectedPoint,
+      modalOpen: state.modalOpen,
+      date: state.date,
+      layerId: state.layerId,
+      imageryZoomDegrees: state.imageryZoomDegrees,
+      closeModal: state.closeModal,
+      setDate: state.setDate,
+      setLayer: state.setLayer,
+      setImageryZoomDegrees: state.setImageryZoomDegrees,
+      setRegionalView: state.setRegionalView,
+      recenterPoint: state.recenterPoint,
+    })),
+  );
   const [infoOpen, setInfoOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
   const [hoveredSceneDateTime, setHoveredSceneDateTime] = useState<

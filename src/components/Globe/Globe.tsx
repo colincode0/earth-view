@@ -1,16 +1,16 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { LoaderCircle } from "lucide-react";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Quaternion, Raycaster, Sphere, Vector2, Vector3 } from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { buildGlobalGibsTextureUrl } from "@/providers/GibsProvider";
 import { getImageryProvider } from "@/providers/registry";
 import { useAppStore } from "@/store/useAppStore";
 import { latLonToVector, normalizeLongitude, pointToLatLon } from "@/lib/geo";
+import { globeTextureKey, type GlobeTextureSource } from "@/lib/globeTextures";
 import { BoundaryLines } from "./BoundaryLines";
 import { CityLabels } from "./CityLabels";
-import { Earth, PlaceholderEarth } from "./Earth";
+import { Earth } from "./Earth";
 import { ActivityHoverPopup } from "./EventOverlays/ActivityHoverPopup";
 import { EarthquakeMarkers } from "./EventOverlays/EarthquakeMarkers";
 import { StormTracks } from "./EventOverlays/StormTracks";
@@ -29,9 +29,9 @@ const MAX_ZOOM_SPEED = 0.5;
 const ZOOM_SPEED_CURVE = 1.45;
 const SHIFT_WHEEL_ZOOM_MULTIPLIER = 3.5;
 const VIEW_REPORT_INTERVAL = 8;
-const INITIAL_GLOBE_TEXTURE_WIDTH = 4096;
-const DETAILED_GLOBE_TEXTURE_WIDTH = 8192;
+const VIEW_SETTLE_MS = 120;
 const DETAIL_DISTANCE_MATCH_ITERATIONS = 14;
+const DETAIL_LENS_MATCH_ITERATIONS = 4;
 const CURSOR_ZOOM_ANCHOR_ITERATIONS = 6;
 
 function zoomProgressForDistance(distance: number) {
@@ -44,6 +44,7 @@ function AdaptiveControls() {
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const camera = useThree((state) => state.camera);
   const gl = useThree((state) => state.gl);
+  const invalidate = useThree((state) => state.invalidate);
   const focusRequest = useAppStore((state) => state.globeFocusRequest);
   const zoomRequest = useAppStore((state) => state.globeZoomRequest);
   const detailViewRequest = useAppStore((state) => state.globeDetailViewRequest);
@@ -52,6 +53,7 @@ function AdaptiveControls() {
   const lastZoomNonce = useRef(0);
   const lastDetailViewNonce = useRef(0);
   const frameCount = useRef(0);
+  const settleTimerRef = useRef<number | null>(null);
   const lastReportedView = useRef<{
     lat: number;
     lon: number;
@@ -123,6 +125,33 @@ function AdaptiveControls() {
       camera.updateMatrixWorld();
     },
     [camera],
+  );
+
+  const setLensZoom = useCallback(
+    (zoom: number) => {
+      if (camera.zoom !== zoom) {
+        camera.zoom = zoom;
+        camera.updateProjectionMatrix();
+      }
+    },
+    [camera],
+  );
+
+  // The 30 m layers zoom in past the closest camera distance. Narrow the lens
+  // for the rest, so the globe still lines up with the image and drags with it.
+  const matchLensForDetailView = useCallback(
+    (targetLonSpan: number) => {
+      for (let index = 0; index < DETAIL_LENS_MATCH_ITERATIONS; index += 1) {
+        const view = readCurrentView();
+
+        if (!view) {
+          return;
+        }
+
+        setLensZoom(Math.max(1, (camera.zoom * view.lonSpan) / Math.max(0.01, targetLonSpan)));
+      }
+    },
+    [camera, readCurrentView, setLensZoom],
   );
 
   const matchDistanceForDetailView = useCallback(
@@ -236,6 +265,46 @@ function AdaptiveControls() {
     };
   }, [camera, gl, readSurfaceVector]);
 
+  // The canvas only draws on demand, so camera requests have to ask for a frame.
+  useEffect(() => {
+    invalidate();
+  }, [detailViewRequest, focusRequest, invalidate, zoomRequest]);
+
+  useEffect(
+    () => () => {
+      if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+    },
+    [],
+  );
+
+  const reportView = useCallback(() => {
+    const view = readCurrentView();
+
+    if (!view) {
+      return;
+    }
+
+    const distance = camera.position.length();
+    const atMaxZoom = distance <= MAX_ZOOM_DISTANCE;
+    const previous = lastReportedView.current;
+
+    if (
+      previous &&
+      previous.atMaxZoom === atMaxZoom &&
+      Math.abs(previous.distance - distance) < 0.005 &&
+      Math.abs(previous.lat - view.lat) < 0.01 &&
+      Math.abs(previous.lon - view.lon) < 0.01 &&
+      Math.abs(previous.latSpan - view.latSpan) < 0.05 &&
+      Math.abs(previous.lonSpan - view.lonSpan) < 0.05
+    ) {
+      return;
+    }
+
+    const nextView = { ...view, distance, atMaxZoom };
+    lastReportedView.current = nextView;
+    setGlobeView(nextView);
+  }, [camera, readCurrentView, setGlobeView]);
+
   useFrame(() => {
     const controls = controlsRef.current;
 
@@ -245,6 +314,7 @@ function AdaptiveControls() {
 
     if (detailViewRequest && detailViewRequest.nonce !== lastDetailViewNonce.current) {
       lastDetailViewNonce.current = detailViewRequest.nonce;
+      setLensZoom(1);
 
       if (detailViewRequest.active) {
         const distance = matchDistanceForDetailView(
@@ -258,6 +328,7 @@ function AdaptiveControls() {
         controls.enableDamping = false;
         controls.target.set(0, 0, 0);
         moveCameraTo(detailViewRequest.lat, detailViewRequest.lon, distance);
+        matchLensForDetailView(detailViewRequest.lonSpan);
         controls.update();
         controls.enableDamping = originalDamping;
       }
@@ -302,34 +373,19 @@ function AdaptiveControls() {
 
     frameCount.current += 1;
 
-    if (frameCount.current % VIEW_REPORT_INTERVAL !== 0) {
-      return;
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
     }
 
-    const view = readCurrentView();
+    // Frames stop when the camera does, so report the resting view as well.
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null;
+      reportView();
+    }, VIEW_SETTLE_MS);
 
-    if (!view) {
-      return;
+    if (frameCount.current % VIEW_REPORT_INTERVAL === 0) {
+      reportView();
     }
-
-    const atMaxZoom = distance <= MAX_ZOOM_DISTANCE;
-    const previous = lastReportedView.current;
-
-    if (
-      previous &&
-      previous.atMaxZoom === atMaxZoom &&
-      Math.abs(previous.distance - distance) < 0.005 &&
-      Math.abs(previous.lat - view.lat) < 0.01 &&
-      Math.abs(previous.lon - view.lon) < 0.01 &&
-      Math.abs(previous.latSpan - view.latSpan) < 0.05 &&
-      Math.abs(previous.lonSpan - view.lonSpan) < 0.05
-    ) {
-      return;
-    }
-
-    const nextView = { ...view, distance, atMaxZoom };
-    lastReportedView.current = nextView;
-    setGlobeView(nextView);
   });
 
   return (
@@ -361,47 +417,54 @@ export function Globe() {
   const provider = getImageryProvider(layerId);
   const globeProvider = provider.layerId ? provider : getImageryProvider("viirs-noaa20");
   const baseDate = globeProvider.resolveDate(date);
-  const textureUrl = buildGlobalGibsTextureUrl(globeProvider.layerId ?? "", baseDate, {
-    width: INITIAL_GLOBE_TEXTURE_WIDTH,
-  });
-  const upgradeTextureUrl = buildGlobalGibsTextureUrl(globeProvider.layerId ?? "", baseDate, {
-    width: DETAILED_GLOBE_TEXTURE_WIDTH,
-  });
+  const previewSource: GlobeTextureSource = {
+    layerId: globeProvider.layerId ?? "",
+    date: baseDate,
+    tiles: globeProvider.tiles,
+    detail: "preview",
+  };
+  const fullSource: GlobeTextureSource = { ...previewSource, detail: "full" };
+  const previewKey = globeTextureKey(previewSource);
   const overlayTextures = useMemo(
     () =>
       overlayLayersVisible
-        ? overlayLayerIds
-        .map((id) => {
-          const overlay = getImageryProvider(id);
-          if (!overlay.layerId) return null;
-          const overlayDate = overlay.resolveDate(date);
-          return {
-            id,
-            url: buildGlobalGibsTextureUrl(overlay.layerId, overlayDate, { transparent: true }),
-          };
-        })
-        .filter((entry): entry is { id: string; url: string } => entry !== null)
+        ? overlayLayerIds.flatMap((id) => {
+            const overlay = getImageryProvider(id);
+
+            if (!overlay.layerId) {
+              return [];
+            }
+
+            const source: GlobeTextureSource = {
+              layerId: overlay.layerId,
+              date: overlay.resolveDate(date),
+              tiles: overlay.tiles,
+              detail: "preview",
+              transparent: true,
+            };
+
+            return [{ id, source, key: globeTextureKey(source) }];
+          })
         : [],
     [date, overlayLayerIds, overlayLayersVisible],
   );
-  const [loadedTextureUrl, setLoadedTextureUrl] = useState<string | null>(null);
-  const globeLoading = loadedTextureUrl !== textureUrl && loadedTextureUrl !== upgradeTextureUrl;
-
-  const handleEarthReady = useCallback((url: string) => {
-    setLoadedTextureUrl(url);
-  }, []);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const globeFailed = failedKey === previewKey;
+  const globeLoading =
+    !globeFailed && loadedKey !== previewKey && loadedKey !== globeTextureKey(fullSource);
 
   const handleOverlayReady = useCallback(
-    (id: string, url: string) => {
-      setOverlayLoadStatus(id, { state: "loaded", url });
+    (id: string, key: string) => {
+      setOverlayLoadStatus(id, { state: "loaded", url: key });
     },
     [setOverlayLoadStatus],
   );
 
   useEffect(() => {
     overlayTextures.forEach((overlay) => {
-      if (overlayLoadStatuses[overlay.id]?.url !== overlay.url) {
-        setOverlayLoadStatus(overlay.id, { state: "loading", url: overlay.url });
+      if (overlayLoadStatuses[overlay.id]?.url !== overlay.key) {
+        setOverlayLoadStatus(overlay.id, { state: "loading", url: overlay.key });
       }
     });
   }, [overlayLoadStatuses, overlayTextures, setOverlayLoadStatus]);
@@ -416,6 +479,7 @@ export function Globe() {
     >
       <Canvas
         className="globe-canvas"
+        frameloop="demand"
         camera={{ position: [0, 0, 3.35], fov: 42, near: 0.01, far: 100 }}
         draggable={false}
         dpr={[1, 2]}
@@ -428,18 +492,17 @@ export function Globe() {
         <ambientLight intensity={0.5} />
         <directionalLight position={[4, 2.8, 2.2]} intensity={1.8} />
         <directionalLight position={[-3, -1.8, -3]} intensity={0.2} color="#ffffff" />
-        <Suspense fallback={<PlaceholderEarth onSelect={selectPoint} />}>
-          <Earth
-            imageryVisible={imageryVisible}
-            textureUrl={textureUrl}
-            upgradeTextureUrl={upgradeTextureUrl}
-            displayGain={globeProvider.displayGain}
-            overlayTextures={overlayTextures}
-            onSelect={selectPoint}
-            onReady={handleEarthReady}
-            onOverlayReady={handleOverlayReady}
-          />
-        </Suspense>
+        <Earth
+          imageryVisible={imageryVisible}
+          previewSource={previewSource}
+          fullSource={fullSource}
+          displayGain={globeProvider.displayGain}
+          overlayTextures={overlayTextures}
+          onSelect={selectPoint}
+          onReady={setLoadedKey}
+          onError={setFailedKey}
+          onOverlayReady={handleOverlayReady}
+        />
         {boundaryLinesVisible ? <BoundaryLines /> : null}
         <CityLabels />
         {activityOverlays.earthquakes ? <EarthquakeMarkers /> : null}
@@ -448,6 +511,11 @@ export function Globe() {
         <ActivityHoverPopup />
         <AdaptiveControls />
       </Canvas>
+      {imageryVisible && globeFailed && (
+        <div className="pointer-events-none absolute bottom-6 left-1/2 z-10 -translate-x-1/2 rounded-md border border-white/10 bg-background/75 px-3 py-2 text-sm text-foreground shadow-xl backdrop-blur">
+          NASA imagery is unavailable right now
+        </div>
+      )}
       {imageryVisible && globeLoading && (
         <div className="pointer-events-none absolute bottom-6 left-1/2 z-10 -translate-x-1/2">
           <div className="flex items-center gap-2 rounded-md border border-white/10 bg-background/75 px-3 py-2 text-sm text-foreground shadow-xl backdrop-blur">

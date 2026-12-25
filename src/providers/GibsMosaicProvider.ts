@@ -1,10 +1,15 @@
 import { buildGibsWmsUrl } from "@/providers/GibsProvider";
-import type { ImageryProvider, ImageryRequest } from "@/types/imagery";
+import { renderTiles } from "@/lib/gibsTiles";
+import type { GibsTiles, ImageryProvider, ImageryRequest } from "@/types/imagery";
 
-// Days fetched per round. Later rounds only run while there are still gaps.
-const DAYS_PER_ROUND = 3;
+const MOSAIC_TILES: GibsTiles = { matrixSet: "31.25m", format: "png" };
+const MOSAIC_MAX_ZOOM = 11;
 const COVERAGE_SAMPLE_SIZE = 64;
 const COMPLETE_COVERAGE = 0.995;
+// Grid cells a day must add to be worth downloading, about 0.1% of the view.
+const MIN_NEW_CELLS = 4;
+// The newest day may be published later, so ask again after a while.
+const UNPUBLISHED_TTL_MS = 10 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 type GibsMosaicConfig = {
@@ -54,33 +59,37 @@ function createCanvas(width: number, height: number) {
   return { canvas, context };
 }
 
-function measureCoverage(source: HTMLCanvasElement | ImageBitmap) {
+// Which cells of a small grid over the view an image has data for.
+function readFootprint(source: HTMLCanvasElement | ImageBitmap) {
   const { context } = createCanvas(COVERAGE_SAMPLE_SIZE, COVERAGE_SAMPLE_SIZE);
   context.drawImage(source, 0, 0, COVERAGE_SAMPLE_SIZE, COVERAGE_SAMPLE_SIZE);
   const { data } = context.getImageData(0, 0, COVERAGE_SAMPLE_SIZE, COVERAGE_SAMPLE_SIZE);
-  let covered = 0;
 
-  for (let index = 3; index < data.length; index += 4) {
-    if (data[index] > 127) {
-      covered += 1;
-    }
-  }
-
-  return covered / (COVERAGE_SAMPLE_SIZE * COVERAGE_SAMPLE_SIZE);
+  return Array.from(
+    { length: COVERAGE_SAMPLE_SIZE * COVERAGE_SAMPLE_SIZE },
+    (_, index) => data[index * 4 + 3] > 127,
+  );
 }
 
+function footprintCoverage(footprint: boolean[]) {
+  return footprint.filter(Boolean).length / footprint.length;
+}
+
+// The canvas is always opaque by now, so JPEG loses no transparency.
 function canvasToBlob(canvas: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error("Could not compose the imagery."))),
-      "image/png",
+      "image/jpeg",
+      0.95,
     );
   });
 }
 
 /**
  * High-resolution GIBS layers only cover narrow strips each day. This provider
- * stacks the newest passes first and works back in time until the view is full.
+ * finds the newest passes that fill the view from tiny previews of every recent
+ * day, then downloads and stacks only those.
  */
 export class GibsMosaicProvider implements ImageryProvider {
   id: string;
@@ -97,6 +106,8 @@ export class GibsMosaicProvider implements ImageryProvider {
   minLonSpan: number;
   gapFillName?: string;
   private config: GibsMosaicConfig;
+  // "layer|date" pairs GIBS has no tiles for, with when to check again.
+  private unpublished = new Map<string, number>();
 
   constructor(config: GibsMosaicConfig) {
     this.config = config;
@@ -119,60 +130,32 @@ export class GibsMosaicProvider implements ImageryProvider {
 
   async fetchImage(params: ImageryRequest) {
     const { canvas, context } = createCanvas(params.width, params.height);
-    // Everything drawn later lands underneath what is already there.
-    context.globalCompositeOperation = "destination-over";
-
     const gapFill = this.config.gapFill;
     const gapFillRequest = gapFill
       ? fetchBitmap(buildGibsWmsUrl(gapFill.layerId, params), params.signal).catch(() => null)
       : Promise.resolve(null);
-    const dates: string[] = [];
-    let coverage = 0;
-    let failures = 0;
-    let requests = 0;
-
-    for (
-      let offset = 0;
-      offset <= this.config.lookbackDays && coverage < COMPLETE_COVERAGE;
-      offset += DAYS_PER_ROUND
-    ) {
-      const roundDates = Array.from(
-        { length: Math.min(DAYS_PER_ROUND, this.config.lookbackDays - offset + 1) },
-        (_, index) => daysBefore(params.date, offset + index),
-      );
-      const bitmaps = await Promise.allSettled(
-        roundDates.map((date) => this.fetchPass(params, date)),
-      );
-      params.signal?.throwIfAborted();
-
-      bitmaps.forEach((result, index) => {
-        requests += 1;
-
-        if (result.status === "rejected") {
-          failures += 1;
-          return;
-        }
-
-        if (coverage < COMPLETE_COVERAGE) {
-          context.drawImage(result.value, 0, 0, params.width, params.height);
-          const nextCoverage = measureCoverage(canvas);
-
-          if (nextCoverage > coverage) {
-            dates.push(roundDates[index]);
-            coverage = nextCoverage;
-          }
-        }
-
-        result.value.close();
-      });
-    }
-
-    const background = await gapFillRequest;
+    const dates = await this.findPasses(params);
     params.signal?.throwIfAborted();
+
+    const [background, ...passes] = await Promise.all([
+      gapFillRequest,
+      ...dates.map((date) => this.fetchPass(params, date).catch(() => null)),
+    ]);
+    params.signal?.throwIfAborted();
+
+    // Everything drawn later lands underneath what is already there.
+    context.globalCompositeOperation = "destination-over";
+    passes.forEach((pass) => {
+      if (pass) {
+        context.drawImage(pass, 0, 0, params.width, params.height);
+      }
+    });
+
+    const coverage = footprintCoverage(readFootprint(canvas));
 
     if (coverage === 0 && !background) {
       throw new Error(
-        failures === requests
+        dates.length > 0
           ? "NASA GIBS imagery is unavailable right now."
           : `No ${this.name} pass covers this view in the last ${this.config.lookbackDays} days.`,
       );
@@ -185,38 +168,137 @@ export class GibsMosaicProvider implements ImageryProvider {
 
     context.fillStyle = "#000";
     context.fillRect(0, 0, params.width, params.height);
-    params.onMosaic?.({ dates, coverage, gapFilled: background !== null });
+    params.onMosaic?.({
+      dates: dates.filter((_, index) => passes[index]),
+      coverage,
+      gapFilled: background !== null,
+    });
 
     return canvasToBlob(canvas);
   }
 
-  /** One day's pass on its own, or null when it covers too little of the view. */
-  async fetchSinglePass(params: ImageryRequest, minCoverage: number) {
-    const bitmap = await this.fetchPass(params, params.date);
+  async measurePass(params: ImageryRequest) {
+    return footprintCoverage(await this.fetchFootprint(params, params.date));
+  }
 
-    try {
-      if (measureCoverage(bitmap) < minCoverage) {
-        return null;
+  /** One day's pass on its own, on black. */
+  async fetchSinglePass(params: ImageryRequest) {
+    const pass = await this.fetchPass(params, params.date);
+    const { canvas, context } = createCanvas(params.width, params.height);
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, params.width, params.height);
+    context.drawImage(pass, 0, 0, params.width, params.height);
+
+    return canvasToBlob(canvas);
+  }
+
+  // Dates that each add something to the view, newest first.
+  private async findPasses(params: ImageryRequest) {
+    const candidates = Array.from({ length: this.config.lookbackDays + 1 }, (_, offset) =>
+      daysBefore(params.date, offset),
+    );
+    const footprints = await Promise.allSettled(
+      candidates.map((date) => this.fetchFootprint(params, date)),
+    );
+    params.signal?.throwIfAborted();
+
+    if (footprints.every((result) => result.status === "rejected")) {
+      // The gap fill, if there is one, may still have something to show.
+      if (this.config.gapFill) return [];
+      throw new Error("NASA GIBS imagery is unavailable right now.");
+    }
+
+    const dates: string[] = [];
+    let covered: boolean[] = [];
+
+    for (const [index, result] of footprints.entries()) {
+      if (result.status === "rejected") continue;
+
+      const footprint = result.value;
+      const newCells = footprint.filter((hasData, cell) => hasData && !covered[cell]).length;
+
+      if (newCells >= MIN_NEW_CELLS) {
+        dates.push(candidates[index]);
+        covered = footprint.map((hasData, cell) => hasData || Boolean(covered[cell]));
       }
 
-      const { canvas, context } = createCanvas(params.width, params.height);
-      context.fillStyle = "#000";
-      context.fillRect(0, 0, params.width, params.height);
-      context.drawImage(bitmap, 0, 0, params.width, params.height);
-      return await canvasToBlob(canvas);
-    } finally {
-      bitmap.close();
+      if (covered.length > 0 && footprintCoverage(covered) >= COMPLETE_COVERAGE) break;
+    }
+
+    return dates;
+  }
+
+  // Also learns which layers have nothing that day. GIBS answers those with an
+  // error the browser can't tell from an outage, so WMS settles it when no
+  // layer has tiles.
+  private async fetchFootprint(params: ImageryRequest, date: string) {
+    const request = {
+      ...params,
+      date,
+      width: COVERAGE_SAMPLE_SIZE,
+      height: COVERAGE_SAMPLE_SIZE,
+    };
+    const layerIds = this.publishedLayers(date);
+
+    if (layerIds.length === 0) {
+      return new Array<boolean>(COVERAGE_SAMPLE_SIZE * COVERAGE_SAMPLE_SIZE).fill(false);
+    }
+
+    const results = await Promise.allSettled(
+      layerIds.map((layerId) =>
+        renderTiles([layerId], MOSAIC_TILES, MOSAIC_MAX_ZOOM, request).then(readFootprint),
+      ),
+    );
+    params.signal?.throwIfAborted();
+    const footprints = results.flatMap((result) =>
+      result.status === "fulfilled" ? [result.value] : [],
+    );
+
+    if (footprints.length === 0) {
+      const footprint = readFootprint(await this.fetchFromWms(request));
+
+      // Tiles are down rather than missing: leave the day to the WMS fallback.
+      if (footprint.some(Boolean)) return footprint;
+      footprints.push(footprint);
+    }
+
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        this.unpublished.set(`${layerIds[index]}|${date}`, Date.now() + UNPUBLISHED_TTL_MS);
+      }
+    });
+
+    return footprints[0].map((_, cell) => footprints.some((footprint) => footprint[cell]));
+  }
+
+  private publishedLayers(date: string) {
+    return this.config.mosaicLayerIds.filter(
+      (layerId) => (this.unpublished.get(`${layerId}|${date}`) ?? 0) < Date.now(),
+    );
+  }
+
+  // Ready-made tiles arrive several times faster than an image GIBS has to
+  // render, which stays as the fallback.
+  private async fetchPass(params: ImageryRequest, date: string) {
+    const request = { ...params, date };
+
+    try {
+      return await renderTiles(
+        this.publishedLayers(date),
+        MOSAIC_TILES,
+        MOSAIC_MAX_ZOOM,
+        request,
+      );
+    } catch {
+      params.signal?.throwIfAborted();
+      return this.fetchFromWms(request);
     }
   }
 
-  private fetchPass(params: ImageryRequest, date: string) {
+  private fetchFromWms(request: ImageryRequest) {
     return fetchBitmap(
-      buildGibsWmsUrl(
-        this.config.mosaicLayerIds.join(","),
-        { ...params, date },
-        { transparent: true },
-      ),
-      params.signal,
+      buildGibsWmsUrl(this.config.mosaicLayerIds.join(","), request, { transparent: true }),
+      request.signal,
     );
   }
 }

@@ -103,7 +103,7 @@ Regional 30 m providers, no credentials needed:
 - HLS True Color: Landsat 8/9 and Sentinel-2, with NOAA-20 filling gaps
 - OPERA Radar: terrain-corrected Sentinel-1
 
-These cover only narrow strips each day. `GibsMosaicProvider` stacks the newest passes first and works back through `lookbackDays` until the view is full, then reports the dates it used. Their time lapses search backwards for separate passes that cover most of the view.
+These cover only narrow strips each day. `GibsMosaicProvider` checks tiny previews of every day in `lookbackDays`, picks the newest passes that fill the view, then downloads and stacks only those and reports the dates it used. Images are stitched from ready-made GIBS tiles by `src/lib/gibsTiles.ts`, which keeps recent tiles in memory; WMS is the fallback. Their time lapses search backwards for separate passes that cover most of the view.
 
 Overlay-only GIBS providers:
 
@@ -119,7 +119,7 @@ Overlay-only GIBS providers:
 
 The app defaults to the latest likely complete VIIRS NOAA-20 true-color day. `src/lib/dates.ts` applies a small UTC lag so the app avoids requesting incomplete current-day true-color imagery.
 
-The globe first requests a 4096-pixel-wide global base texture, then upgrades to an 8192-pixel-wide texture when that larger frame loads. Analytic overlays on the 3D globe use transparent global GIBS textures; the max-zoom detailed pass requests separate regional overlay images for the current detail view.
+The globe first stitches a 5120-pixel-wide base texture from 50 ready-made GIBS WMTS tiles, then upgrades to an 8192-pixel-wide texture from 200 tiles (`src/lib/globeTextures.ts`). This is much faster than WMS, which renders a world map on request; WMS remains the fallback and serves layers without image tiles, such as active fires. Analytic overlays on the 3D globe use transparent global GIBS textures; the max-zoom detailed pass requests separate regional overlay images for the current detail view.
 
 Some products are pinned with `fixedDate` in `src/providers/registry.ts` when the public GIBS archive does not currently extend to today.
 
@@ -140,7 +140,7 @@ Sentinel variants live in `src/lib/sentinelVariants.ts`. Each variant defines it
 
 The browser fetches supporting context directly:
 
-- Natural Earth country and admin-1 boundary GeoJSON, with fallback URLs.
+- Natural Earth country and admin-1 boundaries, bundled as `src/assets/boundaries.bin`. Regenerate it with `node scripts/build-boundaries.mjs`.
 - USGS all-day earthquake GeoJSON, filtered to magnitude 2.5 and above.
 - NASA EONET open volcano events.
 - NASA EONET open severe-storm events, rendered as tracks when point history is available.
@@ -275,7 +275,7 @@ npm run lint     # Run ESLint
 
 ### Rendering Flow
 
-`src/components/Globe/Globe.tsx` owns the Three.js canvas. It builds global NASA GIBS texture URLs for globe-capable providers, renders the Earth sphere, applies optional transparent GIBS overlay textures, mounts boundary/city/event overlays, and reports camera-derived viewport information back to the Zustand store. Regional-only Sentinel providers keep the globe on a default global true-color texture while the modal renders the selected Sentinel layer.
+`src/components/Globe/Globe.tsx` owns the Three.js canvas. It builds global NASA GIBS texture URLs for globe-capable providers, renders the Earth sphere, applies optional transparent GIBS overlay textures, mounts boundary/city/event overlays, and reports camera-derived viewport information back to the Zustand store. The canvas uses `frameloop="demand"`, so it only draws when something changes: code that moves the camera or edits scene objects outside React must call `invalidate()`. Regional-only Sentinel providers keep the globe on a default global true-color texture while the modal renders the selected Sentinel layer.
 
 Globe camera controls adapt interaction speed by camera distance. Scroll zoom and drag/pan slow down near the globe surface so close exploration is less sensitive, while wider globe navigation remains responsive.
 
@@ -317,7 +317,7 @@ Regional imagery follows the interface in `src/types/imagery.ts`. `GibsProvider`
 
 The `api/` directory exposes Vercel-style handlers for the same server logic.
 
-NASA GIBS imagery, boundary GeoJSON, USGS earthquakes, and NASA EONET feeds are fetched directly by the browser. Sentinel and AI credentials are read only by the server/API layer and are never sent to the browser. Ask AI requests use the same frontend payload shape for OpenAI and Anthropic; provider-specific model calls, web-search tool configuration, streaming parsing, citation extraction, and hidden briefing extraction live in `src/server/askView.ts`.
+NASA GIBS imagery, USGS earthquakes, and NASA EONET feeds are fetched directly by the browser. Sentinel and AI credentials are read only by the server/API layer and are never sent to the browser. Ask AI requests use the same frontend payload shape for OpenAI and Anthropic; provider-specific model calls, web-search tool configuration, streaming parsing, citation extraction, and hidden briefing extraction live in `src/server/askView.ts`.
 
 ## Adding A New Imagery Layer
 
@@ -326,6 +326,7 @@ For a NASA GIBS WMS base layer:
 1. Add a `GibsProvider` entry in `src/providers/registry.ts`.
 2. Set `layerId`, display metadata, satellite, category, nominal resolution, summary, best-use note, and caveat.
 3. Leave `overlayOnly` unset so the layer can appear as base imagery.
+   Set `tiles` to the matrix set and format listed for the layer in the GIBS WMTS capabilities, or leave it out to load through WMS.
 4. Set `endDate` if the satellite has stopped collecting.
 
 For a high-resolution GIBS layer with narrow daily coverage, add a `GibsMosaicProvider` entry instead.

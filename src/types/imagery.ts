@@ -27,6 +27,12 @@ export type ImageryRequest = {
   onMosaic?: (info: MosaicInfo) => void;
 };
 
+// Where a layer's ready-made GIBS map tiles live.
+export type GibsTiles = {
+  matrixSet: "31.25m" | "250m" | "500m" | "1km" | "2km";
+  format: "jpg" | "png";
+};
+
 export type MosaicInfo = {
   // Pass dates visible in the image, newest first.
   dates: string[];
@@ -59,7 +65,10 @@ export interface ImageryProvider {
   // Narrowest longitude span worth zooming to in the detailed view.
   minLonSpan?: number;
   gapFillName?: string;
+  tiles?: GibsTiles;
   resolveDate(date: string): string;
   fetchImage(params: ImageryRequest): Promise<string | Blob>;
-  fetchSinglePass?(params: ImageryRequest, minCoverage: number): Promise<Blob | null>;
+  // Share of the view one day's pass covers, 0-1, from a tiny preview.
+  measurePass?(params: ImageryRequest): Promise<number>;
+  fetchSinglePass?(params: ImageryRequest): Promise<Blob>;
 }

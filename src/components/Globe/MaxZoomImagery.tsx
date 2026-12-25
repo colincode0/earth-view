@@ -30,6 +30,12 @@ const DETAILED_VIEW_MIN_LON_SPAN = 5.59263;
 // over to the 30 m mosaic so zooming in keeps getting sharper.
 const CLOSE_UP_SOURCE_LAYER_ID = "viirs-noaa20";
 const CLOSE_UP_LAYER_ID = "hls-true-color";
+// The globe texture is only a blur behind a close-up, so a daily image covering
+// this many views across sits between the two and shows while dragging.
+const SURROUNDINGS_VIEW_SPANS = 4;
+const SURROUNDINGS_MAX_VIEW_SPANS = 10;
+const SURROUNDINGS_MARGIN_VIEWS = 0.75;
+const SURROUNDINGS_WIDTH = 1200;
 // ~the modal's per-tick span ratio: (12 / 0.09)^(1/100) from its percent curve.
 const ZOOM_STEP_FACTOR = 1.05;
 const ZOOM_SHIFT_TICKS = 3;
@@ -117,6 +123,23 @@ function transformForBboxes(
   };
 }
 
+function surroundingsStillFit(surroundings: BoundingBox, view: ZoomViewState) {
+  const needed = bboxFromViewport(
+    view.lat,
+    view.lon,
+    view.latSpan * (1 + 2 * SURROUNDINGS_MARGIN_VIEWS),
+    view.lonSpan * (1 + 2 * SURROUNDINGS_MARGIN_VIEWS),
+  );
+
+  return (
+    needed.minLat >= surroundings.minLat &&
+    needed.maxLat <= surroundings.maxLat &&
+    needed.minLon >= surroundings.minLon &&
+    needed.maxLon <= surroundings.maxLon &&
+    surroundings.maxLon - surroundings.minLon <= view.lonSpan * SURROUNDINGS_MAX_VIEW_SPANS
+  );
+}
+
 function bboxCacheKey(bbox: BoundingBox) {
   return [
     bbox.minLat,
@@ -183,6 +206,11 @@ export function MaxZoomImagery() {
   const [fadeOutLayer, setFadeOutLayer] = useState<{ url: string; transform: string } | null>(
     null,
   );
+  const [surroundings, setSurroundings] = useState<{
+    url: string;
+    bbox: BoundingBox;
+    date: string;
+  } | null>(null);
   const [viewportSize, setViewportSize] = useState({
     width: typeof window === "undefined" ? 1600 : window.innerWidth,
     height: typeof window === "undefined" ? 1000 : window.innerHeight,
@@ -244,6 +272,21 @@ export function MaxZoomImagery() {
   const imageScaleX = zoomTransform?.scaleX ?? 1;
   const imageScaleY = zoomTransform?.scaleY ?? 1;
   const imageTransform = `translate(${pan.x}px, ${pan.y}px) scale(${imageScaleX}, ${imageScaleY})`;
+  const closeUpView =
+    zoomState && zoomState.committed.lonSpan < DETAILED_VIEW_MIN_LON_SPAN * 0.999
+      ? zoomState.committed
+      : null;
+  const surroundingsTransform = (() => {
+    if (!closeUpView || !surroundings || surroundings.date !== date || !zoomPreviewBbox) {
+      return null;
+    }
+
+    const transform = transformForBboxes(viewportSize, surroundings.bbox, zoomPreviewBbox);
+    const x = transform.pan.x + (dragStart ? pan.x - dragStart.originX : 0);
+    const y = transform.pan.y + (dragStart ? pan.y - dragStart.originY : 0);
+
+    return `translate(${x}px, ${y}px) scale(${transform.scaleX}, ${transform.scaleY})`;
+  })();
   const boundaryImageUrl = labelBbox
     ? buildGibsWmsUrl(
         DETAILED_BOUNDARY_LAYER_ID,
@@ -565,6 +608,42 @@ export function MaxZoomImagery() {
   ]);
 
   useEffect(() => {
+    if (
+      !closeUpView ||
+      (surroundings?.date === date && surroundingsStillFit(surroundings.bbox, closeUpView))
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const source = getImageryProvider(CLOSE_UP_SOURCE_LAYER_ID);
+    const nextBbox = bboxFromViewport(
+      closeUpView.lat,
+      closeUpView.lon,
+      closeUpView.latSpan * SURROUNDINGS_VIEW_SPANS,
+      closeUpView.lonSpan * SURROUNDINGS_VIEW_SPANS,
+    );
+    const url = buildGibsWmsUrl(source.layerId ?? "", {
+      bbox: nextBbox,
+      date: source.resolveDate(date),
+      width: SURROUNDINGS_WIDTH,
+      height: Math.max(1, Math.round(SURROUNDINGS_WIDTH / aspect)),
+    });
+
+    preloadImage(url)
+      .then(() => {
+        if (!cancelled) setSurroundings({ url, bbox: nextBbox, date });
+      })
+      .catch(() => {
+        // The globe texture still shows behind the close-up.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [aspect, closeUpView, date, surroundings]);
+
+  useEffect(() => {
     const urls = objectUrlsRef.current;
     const cache = imageCacheRef.current;
 
@@ -878,6 +957,17 @@ export function MaxZoomImagery() {
         requestGlobeZoom(event.deltaY, event.shiftKey);
       }}
     >
+      {surroundings && surroundingsTransform && (
+        <img
+          src={surroundings.url}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="pointer-events-none absolute inset-0 h-full w-full select-none"
+          style={{ transform: surroundingsTransform, transformOrigin: "center" }}
+        />
+      )}
+
       {fadeOutLayer && (
         <img
           key={`fade-${fadeOutLayer.url}`}

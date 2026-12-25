@@ -7,6 +7,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-noaa20",
     layerId: "VIIRS_NOAA20_CorrectedReflectance_TrueColor",
+    tiles: { matrixSet: "250m", format: "jpg" },
     name: "VIIRS NOAA-20",
     satellite: "NOAA-20",
     category: "True color",
@@ -18,6 +19,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-noaa21",
     layerId: "VIIRS_NOAA21_CorrectedReflectance_TrueColor",
+    tiles: { matrixSet: "250m", format: "jpg" },
     name: "VIIRS NOAA-21",
     satellite: "NOAA-21",
     category: "True color",
@@ -29,6 +31,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "modis-aqua",
     layerId: "MODIS_Aqua_CorrectedReflectance_TrueColor",
+    tiles: { matrixSet: "250m", format: "jpg" },
     name: "MODIS Aqua",
     satellite: "Aqua",
     category: "True color",
@@ -40,6 +43,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-noaa20-swir",
     layerId: "VIIRS_NOAA20_CorrectedReflectance_BandsM11-I2-I1",
+    tiles: { matrixSet: "250m", format: "jpg" },
     name: "VIIRS NOAA-20 SWIR",
     satellite: "NOAA-20",
     category: "False color",
@@ -51,6 +55,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-noaa21-cloud-snow",
     layerId: "VIIRS_NOAA21_CorrectedReflectance_BandsM3-I3-M11",
+    tiles: { matrixSet: "250m", format: "jpg" },
     name: "VIIRS NOAA-21 Cloud/Snow",
     satellite: "NOAA-21",
     category: "False color",
@@ -62,6 +67,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-city-lights",
     layerId: "VIIRS_NOAA20_GapFilled_BRDF_Corrected_DayNightBand_Radiance",
+    tiles: { matrixSet: "500m", format: "png" },
     name: "City Lights (nightly)",
     satellite: "NOAA-20 VIIRS",
     category: "Night lights",
@@ -74,6 +80,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-black-marble",
     layerId: "VIIRS_Black_Marble",
+    tiles: { matrixSet: "500m", format: "png" },
     name: "VIIRS Black Marble",
     satellite: "Suomi NPP / NOAA-20",
     category: "Night lights",
@@ -86,6 +93,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "modis-terra",
     layerId: "MODIS_Terra_CorrectedReflectance_TrueColor",
+    tiles: { matrixSet: "250m", format: "jpg" },
     name: "MODIS Terra (archive)",
     satellite: "Terra",
     category: "True color",
@@ -98,6 +106,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-snpp",
     layerId: "VIIRS_SNPP_CorrectedReflectance_TrueColor",
+    tiles: { matrixSet: "250m", format: "jpg" },
     name: "VIIRS SNPP (archive)",
     satellite: "Suomi NPP",
     category: "True color",
@@ -110,6 +119,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-snpp-swir",
     layerId: "VIIRS_SNPP_CorrectedReflectance_BandsM11-I2-I1",
+    tiles: { matrixSet: "250m", format: "jpg" },
     name: "VIIRS SNPP SWIR (archive)",
     satellite: "Suomi NPP",
     category: "False color",
@@ -122,6 +132,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-snpp-cloud-snow",
     layerId: "VIIRS_SNPP_CorrectedReflectance_BandsM3-I3-M11",
+    tiles: { matrixSet: "250m", format: "jpg" },
     name: "VIIRS SNPP Cloud/Snow (archive)",
     satellite: "Suomi NPP",
     category: "False color",
@@ -134,6 +145,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "modis-aod",
     layerId: "MODIS_Combined_Value_Added_AOD",
+    tiles: { matrixSet: "2km", format: "png" },
     name: "MODIS Aerosol Optical Depth",
     satellite: "Terra + Aqua MODIS",
     category: "Aerosol",
@@ -146,6 +158,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "modis-cloud-top-temp",
     layerId: "MODIS_Aqua_Cloud_Top_Temp_Day",
+    tiles: { matrixSet: "2km", format: "png" },
     name: "MODIS Cloud Top Temperature",
     satellite: "Aqua MODIS",
     category: "Atmosphere",
@@ -158,6 +171,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "amsr2-precipitable-water",
     layerId: "AMSRU2_Total_Precipitable_Water_Day",
+    tiles: { matrixSet: "2km", format: "png" },
     name: "AMSR2 Precipitable Water",
     satellite: "GCOM-W AMSR2",
     category: "Atmosphere",
@@ -171,6 +185,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "ghrsst-sst",
     layerId: "GHRSST_L4_MUR_Sea_Surface_Temperature",
+    tiles: { matrixSet: "1km", format: "png" },
     name: "GHRSST Sea Surface Temperature",
     satellite: "GHRSST MUR L4",
     category: "Sea surface",
@@ -183,6 +198,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "modis-chlorophyll",
     layerId: "MODIS_Aqua_L2_Chlorophyll_A",
+    tiles: { matrixSet: "1km", format: "png" },
     name: "MODIS Chlorophyll-a",
     satellite: "Aqua MODIS",
     category: "Ocean color",
@@ -195,6 +211,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "viirs-snow-cover",
     layerId: "VIIRS_NOAA21_NDSI_Snow_Cover",
+    tiles: { matrixSet: "500m", format: "png" },
     name: "VIIRS Snow Cover (NDSI)",
     satellite: "NOAA-21 VIIRS",
     category: "Cryosphere",
@@ -207,6 +224,7 @@ export const imageryProviders: ImageryProvider[] = [
   new GibsProvider({
     id: "amsr2-sea-ice",
     layerId: "AMSRU2_Sea_Ice_Concentration_12km",
+    tiles: { matrixSet: "2km", format: "png" },
     name: "AMSR2 Sea Ice Concentration",
     satellite: "GCOM-W AMSR2",
     category: "Cryosphere",

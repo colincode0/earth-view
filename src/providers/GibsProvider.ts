@@ -1,5 +1,6 @@
-import type { BoundingBox, ImageryProvider, ImageryRequest } from "@/types/imagery";
+import type { BoundingBox, GibsTiles, ImageryProvider, ImageryRequest } from "@/types/imagery";
 
+const GIBS_TILE_URL = "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best";
 const GIBS_WMS_URL = "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi";
 
 type GibsLayerConfig = {
@@ -16,6 +17,7 @@ type GibsLayerConfig = {
   fixedDate?: string;
   endDate?: string;
   displayGain?: number;
+  tiles?: GibsTiles;
 };
 
 function bboxParam(bbox: BoundingBox) {
@@ -27,7 +29,7 @@ function bboxParam(bbox: BoundingBox) {
 export function buildGibsWmsUrl(
   layerId: string,
   params: ImageryRequest,
-  options?: { transparent?: boolean },
+  options?: { transparent?: boolean; lossless?: boolean },
 ) {
   const search = new URLSearchParams({
     SERVICE: "WMS",
@@ -39,11 +41,23 @@ export function buildGibsWmsUrl(
     WIDTH: String(params.width),
     HEIGHT: String(params.height),
     BBOX: bboxParam(params.bbox),
-    FORMAT: "image/png",
+    // JPEG is 10-16x smaller, but has no transparency.
+    FORMAT: options?.transparent || options?.lossless ? "image/png" : "image/jpeg",
     TRANSPARENT: options?.transparent ? "TRUE" : "FALSE",
   });
 
   return `${GIBS_WMS_URL}?${search.toString()}`;
+}
+
+export function buildGibsTileUrl(
+  layerId: string,
+  date: string,
+  tiles: GibsTiles,
+  zoom: number,
+  row: number,
+  column: number,
+) {
+  return `${GIBS_TILE_URL}/${layerId}/default/${date}/${tiles.matrixSet}/${zoom}/${row}/${column}.${tiles.format}`;
 }
 
 export function buildGlobalGibsTextureUrl(
@@ -121,6 +135,7 @@ export class GibsProvider implements ImageryProvider {
   fixedDate?: string;
   endDate?: string;
   displayGain?: number;
+  tiles?: GibsTiles;
 
   constructor(config: GibsLayerConfig) {
     this.id = config.id;
@@ -136,6 +151,7 @@ export class GibsProvider implements ImageryProvider {
     this.fixedDate = config.fixedDate;
     this.endDate = config.endDate;
     this.displayGain = config.displayGain;
+    this.tiles = config.tiles;
   }
 
   resolveDate(date: string) {
@@ -147,10 +163,12 @@ export class GibsProvider implements ImageryProvider {
   }
 
   async fetchImage(params: ImageryRequest) {
-    const url = buildGibsWmsUrl(this.layerId, {
-      ...params,
-      date: this.resolveDate(params.date),
-    });
+    const url = buildGibsWmsUrl(
+      this.layerId,
+      { ...params, date: this.resolveDate(params.date) },
+      // Brightening would also amplify JPEG artifacts.
+      { lossless: this.displayGain !== undefined },
+    );
 
     return this.displayGain ? brightenImage(url, this.displayGain, params.signal) : url;
   }

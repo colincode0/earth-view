@@ -71,7 +71,9 @@ function squareTimeLapseBbox(bbox: BoundingBox): BoundingBox {
 }
 
 const PASS_SEARCH_DAYS_PER_FRAME = 12;
-const PASS_SEARCH_CONCURRENCY = 6;
+// Previews are a few KB, so many days can be checked at once.
+const PASS_SEARCH_BATCH_DAYS = 24;
+const PASS_RENDER_CONCURRENCY = 6;
 const PASS_FRAME_SIZE = 1024;
 // Skip passes that only clip the corner of the view.
 const PASS_MIN_COVERAGE = 0.6;
@@ -174,14 +176,23 @@ export function useTimeLapse({
 
   // High-resolution passes are days apart, so walk back until enough are found.
   async function loadPassTimeLapse(passCount: 7 | 30) {
-    if (!requestBbox || !provider.fetchSinglePass) {
+    if (!requestBbox || !provider.fetchSinglePass || !provider.measurePass) {
       return;
     }
 
     const fetchSinglePass = provider.fetchSinglePass.bind(provider);
+    const measurePass = provider.measurePass.bind(provider);
     const controller = beginTimeLapseRequest();
     const searchDates = getRecentIsoDates(date, passCount * PASS_SEARCH_DAYS_PER_FRAME).reverse();
+    const requestFor = (passDate: string) => ({
+      bbox: requestBbox,
+      date: passDate,
+      signal: controller.signal,
+      width: PASS_FRAME_SIZE,
+      height: PASS_FRAME_SIZE,
+    });
     const passes: TimeLapseFrame[] = [];
+    let found = 0;
     let failures = 0;
 
     setTimeLapseMode(passCount);
@@ -191,45 +202,66 @@ export function useTimeLapse({
     setTimeLapseLoadingProgress({ loaded: 0, total: passCount });
     setTimeLapseLoading(true);
 
+    async function renderPasses(passDates: string[]) {
+      let next = 0;
+
+      async function renderNext() {
+        while (next < passDates.length) {
+          const passDate = passDates[next];
+          next += 1;
+
+          try {
+            const blob = await fetchSinglePass(requestFor(passDate));
+
+            if (!isCurrentTimeLapseRequest(controller)) {
+              return;
+            }
+
+            passes.push({ date: passDate, imageUrl: createObjectUrl(blob) });
+            passes.sort((a, b) => a.date.localeCompare(b.date));
+            setTimeLapseFrames([...passes]);
+            setTimeLapseLoadingProgress({ loaded: passes.length, total: passCount });
+          } catch {
+            failures += 1;
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: PASS_RENDER_CONCURRENCY }, renderNext));
+    }
+
+    const renders: Promise<void>[] = [];
+
     for (
       let index = 0;
-      index < searchDates.length && passes.length < passCount;
-      index += PASS_SEARCH_CONCURRENCY
+      index < searchDates.length && found < passCount;
+      index += PASS_SEARCH_BATCH_DAYS
     ) {
-      const results = await Promise.allSettled(
-        searchDates.slice(index, index + PASS_SEARCH_CONCURRENCY).map(async (passDate) => {
-          const blob = await fetchSinglePass(
-            {
-              bbox: requestBbox,
-              date: passDate,
-              signal: controller.signal,
-              width: PASS_FRAME_SIZE,
-              height: PASS_FRAME_SIZE,
-            },
-            PASS_MIN_COVERAGE,
-          );
-
-          return blob ? { date: passDate, blob } : null;
-        }),
+      const batch = searchDates.slice(index, index + PASS_SEARCH_BATCH_DAYS);
+      const coverages = await Promise.allSettled(
+        batch.map((passDate) => measurePass(requestFor(passDate))),
       );
 
       if (!isCurrentTimeLapseRequest(controller)) {
         return;
       }
 
-      for (const result of results) {
-        if (result.status === "rejected") {
-          failures += 1;
-        } else if (result.value && passes.length < passCount) {
-          passes.push({
-            date: result.value.date,
-            imageUrl: createObjectUrl(result.value.blob),
-          });
-        }
-      }
+      failures += coverages.filter((result) => result.status === "rejected").length;
+      const passDates = batch
+        .filter((_, day) => {
+          const result = coverages[day];
+          return result.status === "fulfilled" && result.value >= PASS_MIN_COVERAGE;
+        })
+        .slice(0, passCount - found);
+      found += passDates.length;
+      // Render this batch while the next one is being searched.
+      renders.push(renderPasses(passDates));
+    }
 
-      setTimeLapseFrames([...passes].reverse());
-      setTimeLapseLoadingProgress({ loaded: passes.length, total: passCount });
+    await Promise.all(renders);
+
+    if (!isCurrentTimeLapseRequest(controller)) {
+      return;
     }
 
     setTimeLapseLoading(false);
@@ -571,23 +603,21 @@ export function useTimeLapse({
 
     try {
       const endDate = new Date(`${date}T23:59:59Z`);
-      const selectedScenes: SentinelScene[] = [];
-
-      for (let index = 4; index >= 0; index -= 1) {
-        const windowEndDate = addUtcYears(endDate, -index);
-        const scenes = await fetchSentinelScenesForWindow(
-          requestBbox,
-          variant.id,
-          isoDateFromDate(windowEndDate),
-          SENTINEL_YEAR_SCENE_SEARCH_LIMIT,
-          SENTINEL_FIVE_YEAR_LOOKBACK_DAYS,
-          controller.signal,
-        );
-
-        selectedScenes.push(
-          ...selectEvenlySpacedScenes(scenes, SENTINEL_YEAR_SCENE_SAMPLE_SIZE),
-        );
-      }
+      const yearlyScenes = await Promise.all(
+        [4, 3, 2, 1, 0].map((yearsBack) =>
+          fetchSentinelScenesForWindow(
+            requestBbox,
+            variant.id,
+            isoDateFromDate(addUtcYears(endDate, -yearsBack)),
+            SENTINEL_YEAR_SCENE_SEARCH_LIMIT,
+            SENTINEL_FIVE_YEAR_LOOKBACK_DAYS,
+            controller.signal,
+          ),
+        ),
+      );
+      const selectedScenes = yearlyScenes.flatMap((scenes) =>
+        selectEvenlySpacedScenes(scenes, SENTINEL_YEAR_SCENE_SAMPLE_SIZE),
+      );
 
       await renderSentinelTimeLapseFrames(
         selectedScenes,

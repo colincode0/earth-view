@@ -29,6 +29,7 @@ Every imagery layer implements `ImageryProvider`:
 - `fixedDate`: optional date override for products whose public archive does not extend to the selected date.
 - `endDate`: last full day for a satellite that has stopped; later dates resolve to it.
 - `displayGain`: brightness multiplier for layers GIBS renders very dark.
+- `tiles`: GIBS WMTS matrix set and format, used for fast globe textures. Omit for vector layers.
 - `isMosaic`: true for `GibsMosaicProvider` layers (HLS, OPERA), composed in the browser from several days of passes. Regional only.
 - `resolveDate(date)`: always use this instead of reading `fixedDate` or `endDate` directly.
 - `fetchImage(params)`: returns either a URL string or `Blob`.
